@@ -331,7 +331,7 @@
  <SEGdef id="GetBalance" code="HKSAL" version="8"
          delimiter="+" terminator="'" >
    <GROUP type="SegHead" name="head" />
-   <GROUP type="ktv" version="2" />
+   <GROUP type="kti" version="1" />
    <ELEM name="allAccounts" type="alpha" maxsize="1" />
    <ELEM name="currency" type="an" maxsize="128" minnum="0" />
    <ELEM name="maxAccount" type="num" maxsize="4" minnum="0" />
@@ -348,7 +348,7 @@
  <SEGdef id="Balance" code="HISAL" version="8"
          delimiter="+" terminator="'" >
    <GROUP type="SegHead" name="head" />
-   <GROUP type="ktv" version="2" />
+   <GROUP type="kti" version="1" />
    <ELEM name="accountName" type="AN" maxsize="30" />
    <ELEM name="currency" type="alpha" />
    <GROUP type="saldo" name="booked" minnum="0" trustlevel="4" version="1" />
