@@ -91,7 +91,12 @@ int AB_Banking_CheckTransactionAgainstLimits_Purpose(const AB_TRANSACTION *t, co
      * adding physical line breaks that would change the payment reference.
      * Keep the legacy per-line path for multiline input and other commands. */
     if ((AB_Transaction_GetCommand(t)==AB_Transaction_CommandSepaDebitNote ||
-         AB_Transaction_GetCommand(t)==AB_Transaction_CommandSepaFlashDebitNote) &&
+         AB_Transaction_GetCommand(t)==AB_Transaction_CommandSepaFlashDebitNote ||
+         AB_Transaction_GetCommand(t)==AB_Transaction_CommandSepaB2bDebitNote ||
+         AB_Transaction_GetCommand(t)==AB_Transaction_CommandSepaTransfer ||
+         AB_Transaction_GetCommand(t)==AB_Transaction_CommandSepaCreateDatedTransfer ||
+         AB_Transaction_GetCommand(t)==AB_Transaction_CommandCreateDatedTransfer ||
+         AB_Transaction_GetCommand(t)==AB_Transaction_CommandSepaInstantTransfer) &&
         !strchr(purpose, '\n') && maxn>=0 && maxs>=0) {
       const char *q=purpose;
       int hasNonWs=0;
@@ -182,14 +187,14 @@ int AB_Banking_CheckTransactionAgainstLimits_Names(const AB_TRANSACTION *t, cons
 {
   int rv;
 
-  rv=_checkFieldAgainstLimits(AB_Transaction_GetRemoteName(t), "remote name",
+  rv=_checkFieldAgainstLimits("remote name", AB_Transaction_GetRemoteName(t),
                               lim?AB_TransactionLimits_GetMaxLenRemoteName(lim):0, 1);
   if (rv<0) {
     DBG_INFO(AQBANKING_LOGDOMAIN, "here (%d)", rv);
     return rv;
   }
 
-  rv=_checkFieldAgainstLimits(AB_Transaction_GetLocalName(t), "remote name",
+  rv=_checkFieldAgainstLimits("local name", AB_Transaction_GetLocalName(t),
                               lim?AB_TransactionLimits_GetMaxLenLocalName(lim):0, 1);
   if (rv<0) {
     DBG_INFO(AQBANKING_LOGDOMAIN, "here (%d)", rv);
@@ -443,7 +448,7 @@ int AB_Banking_CheckTransactionAgainstLimits_Sequence(const AB_TRANSACTION *t, c
                               GWEN_LoggerLevel_Error,
                               I18N("Minimum setup time violated. "
                                    "Dated transactions need to be at least %d days away but %d days are requested"),
-                              minTime, dt);
+                              minTime, diff);
         return GWEN_ERROR_INVALID;
       }
 
@@ -456,7 +461,7 @@ int AB_Banking_CheckTransactionAgainstLimits_Sequence(const AB_TRANSACTION *t, c
                               GWEN_LoggerLevel_Error,
                               I18N("Maximum setup time violated. "
                                    "Dated transactions need to be at most %d days away but %d days are requested"),
-                              maxTime, dt);
+                              maxTime, diff);
         return GWEN_ERROR_INVALID;
       }
     }
