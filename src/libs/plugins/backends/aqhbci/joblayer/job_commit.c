@@ -13,6 +13,7 @@
 
 #include "job_commit.h"
 #include "job_commit_key.h"
+#include "job_crypt.h"
 #include "aqhbci/banking/user_l.h"
 #include "aqhbci/banking/account_l.h"
 
@@ -29,7 +30,7 @@
  */
 
 static int _commitSystemData(AH_JOB *j, int doLock);
-static void _readSomeKnownSegments(AH_JOB *j, GWEN_DB_NODE *dbResponses);
+static int _readSomeKnownSegments(AH_JOB *j, GWEN_DB_NODE *dbResponses);
 static void _readSegmentResult(AH_JOB *j, GWEN_DB_NODE *dbRd);
 static void _readTanMethodsFromResult(AB_USER *user, GWEN_DB_NODE *dbRes);
 static void _readSecurityProfile(AH_JOB *j, GWEN_DB_NODE *dbRd);
@@ -133,11 +134,18 @@ void AH_Job_ReadAccountDataSeg(AB_ACCOUNT *acc, GWEN_DB_NODE *dbAccountData)
 
 int _commitSystemData(AH_JOB *j, int doLock)
 {
+  int rv;
+
+  (void)doLock;
   DBG_NOTICE(AQHBCI_LOGDOMAIN, "Committing data");
   /* GWEN_DB_Dump(j->jobResponses, 2); */
 
   DBG_DEBUG(AQHBCI_LOGDOMAIN, "Reading segment results, bank messages etc");
-  _readSomeKnownSegments(j, AH_Job_GetResponses(j));
+  rv=_readSomeKnownSegments(j, AH_Job_GetResponses(j));
+  if (rv<0) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Refusing to commit system data due to security/processing error (%d)", rv);
+    return rv;
+  }
 
   DBG_NOTICE(AQHBCI_LOGDOMAIN, "Finished.");
   return 0;
@@ -145,17 +153,33 @@ int _commitSystemData(AH_JOB *j, int doLock)
 
 
 
-void _readSomeKnownSegments(AH_JOB *j, GWEN_DB_NODE *dbResponses)
+int _readSomeKnownSegments(AH_JOB *j, GWEN_DB_NODE *dbResponses)
 {
   AB_USER *user;
   GWEN_DB_NODE *dbCurr;
+  int rv;
 
   user=AH_Job_GetUser(j);
 
   dbCurr=GWEN_DB_GetFirstGroup(dbResponses);
   while (dbCurr) {
     GWEN_DB_NODE *dbRd;
+    GWEN_DB_NODE *dbSecurity;
 
+    rv=AH_Job_CheckEncryption(j, dbCurr);
+    if (rv) {
+      DBG_ERROR(AQHBCI_LOGDOMAIN, "Compromised security (encryption) while committing system data (%d)", rv);
+      AH_Job_SetStatus(j, AH_JobStatusError);
+      return rv;
+    }
+    rv=AH_Job_CheckSignature(j, dbCurr);
+    if (rv) {
+      DBG_ERROR(AQHBCI_LOGDOMAIN, "Compromised security (signature) while committing system data (%d)", rv);
+      AH_Job_SetStatus(j, AH_JobStatusError);
+      return rv;
+    }
+
+    dbSecurity=GWEN_DB_GetGroup(dbCurr, GWEN_PATH_FLAGS_NAMEMUSTEXIST, "security");
     dbRd=GWEN_DB_GetGroup(dbCurr, GWEN_PATH_FLAGS_NAMEMUSTEXIST, "data");
     if (dbRd) {
       dbRd=GWEN_DB_GetFirstGroup(dbRd);
@@ -169,7 +193,7 @@ void _readSomeKnownSegments(AH_JOB *j, GWEN_DB_NODE *dbResponses)
       }
       else if (strcasecmp(GWEN_DB_GroupName(dbRd), "GetKeyResponse")==0) {
         DBG_INFO(AQHBCI_LOGDOMAIN, "Reading key response");
-        AH_Job_Commit_Key(j, dbRd);
+        AH_Job_Commit_KeyWithSecurity(j, dbRd, dbSecurity);
       }
 
       else if (strcasecmp(GWEN_DB_GroupName(dbRd), "SecurityMethods")==0) {
@@ -198,6 +222,8 @@ void _readSomeKnownSegments(AH_JOB *j, GWEN_DB_NODE *dbResponses)
     } /* if response data found */
     dbCurr=GWEN_DB_GetNextGroup(dbCurr);
   } /* while */
+
+  return 0;
 }
 
 

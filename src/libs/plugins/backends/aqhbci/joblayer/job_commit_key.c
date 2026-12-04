@@ -23,12 +23,16 @@
 
 
 
+#define AH_KEY_MAX_MODULUS_LEN 1024U
+
+
 /* ------------------------------------------------------------------------------------------------
  * forward declarations
  * ------------------------------------------------------------------------------------------------
  */
 
 static int _verifiyInitialKey(AB_USER *user, AH_HBCI *h, GWEN_CRYPT_KEY *key, uint16_t sentModl, const char *keyName);
+static int _isSignedByVerifiedBank(const AB_USER *user, GWEN_DB_NODE *dbSecurity);
 
 
 
@@ -40,7 +44,45 @@ static int _verifiyInitialKey(AB_USER *user, AH_HBCI *h, GWEN_CRYPT_KEY *key, ui
 
 
 
+static int _isSignedByVerifiedBank(const AB_USER *user, GWEN_DB_NODE *dbSecurity)
+{
+  GWEN_CRYPT_KEY *bpsk;
+  int i;
+  int validSignerCount=0;
+
+  if (user==NULL || dbSecurity==NULL)
+    return 0;
+
+  bpsk=AH_User_GetBankPubSignKey(user);
+  if (bpsk==NULL)
+    return 0;
+  if ((GWEN_Crypt_KeyRsa_GetFlags(bpsk) & GWEN_CRYPT_KEYRSA_FLAGS_ISVERIFIED)!=GWEN_CRYPT_KEYRSA_FLAGS_ISVERIFIED)
+    return 0;
+
+  for (i=0; ; i++) {
+    const char *s;
+
+    s=GWEN_DB_GetCharValue(dbSecurity, "signer", i, NULL);
+    if (s==NULL)
+      break;
+    if (*s=='\0' || *s=='!' || *s=='?')
+      return 0;
+    validSignerCount++;
+  }
+
+  return (validSignerCount>0)?1:0;
+}
+
+
+
 void AH_Job_Commit_Key(AH_JOB *j, GWEN_DB_NODE *dbRd)
+{
+  AH_Job_Commit_KeyWithSecurity(j, dbRd, NULL);
+}
+
+
+
+void AH_Job_Commit_KeyWithSecurity(AH_JOB *j, GWEN_DB_NODE *dbRd, GWEN_DB_NODE *dbSecurity)
 {
   const char *keytype;
   AH_HBCI *hbci;
@@ -52,28 +94,35 @@ void AH_Job_Commit_Key(AH_JOB *j, GWEN_DB_NODE *dbRd)
   keytype=GWEN_DB_GetCharValue(dbRd, "keyname/keytype",  0, NULL);
   if (keytype && *keytype) {
     GWEN_CRYPT_KEY *bpk;
-    uint8_t *expp, *modp;
-    unsigned int expl, modl;
+    const uint8_t *expp, *modp;
+    unsigned int expl=0, modl=0;
     int keynum, keyver;
     uint16_t sentModulusLength;
     uint16_t nbits;
     int keySize;
     int verified=0;
-    GWEN_CRYPT_KEY *bpsk;
 
     /* process received keys */
     keynum=GWEN_DB_GetIntValue(dbRd, "keyname/keynum",  0, -1);
     keyver=GWEN_DB_GetIntValue(dbRd, "keyname/keyversion",  0, -1);
-    modp=(uint8_t *)GWEN_DB_GetBinValue(dbRd, "key/modulus",  0, NULL, 0, &modl);
-    sentModulusLength=modl;
-    DBG_DEBUG(AQHBCI_LOGDOMAIN, "Got Key with modulus length %d.", modl);
+    modp=(const uint8_t *)GWEN_DB_GetBinValue(dbRd, "key/modulus",  0, NULL, 0, &modl);
+    if (modp==NULL || modl==0 || modl>AH_KEY_MAX_MODULUS_LEN) {
+      DBG_ERROR(AQHBCI_LOGDOMAIN, "Invalid or excessive key modulus length (%u)", modl);
+      return;
+    }
+    sentModulusLength=(uint16_t)modl;
+    DBG_DEBUG(AQHBCI_LOGDOMAIN, "Got Key with modulus length %u.", modl);
     /* skip zero bytes if any */
     while (modl && *modp==0) {
       modp++;
       modl--;
     }
+    if (modl==0) {
+      DBG_ERROR(AQHBCI_LOGDOMAIN, "Key modulus is all zeroes, rejecting");
+      return;
+    }
     /* calc real length in bits for information purposes */
-    nbits=modl*8;
+    nbits=(uint16_t)(modl*8);
     if (modl) {
       uint8_t b=*modp;
       int i;
@@ -91,23 +140,25 @@ void AH_Job_Commit_Key(AH_JOB *j, GWEN_DB_NODE *dbRd)
     if (modl<=96) /* could only be for RDH1, in this case we have to pad to 768 bits */
       keySize=96;
     else {
-      keySize=modl;
+      keySize=(int)modl;
     }
-    DBG_INFO(AQHBCI_LOGDOMAIN, "Key has real modulus length %d bytes (%d bits) after skipping leading zero bits.", modl,
-             nbits);
-    expp=(uint8_t *)GWEN_DB_GetBinValue(dbRd, "key/exponent", 0, NULL, 0, &expl);
+    DBG_INFO(AQHBCI_LOGDOMAIN, "Key has real modulus length %u bytes (%u bits) after skipping leading zero bits.",
+             modl, (unsigned int)nbits);
+    expp=(const uint8_t *)GWEN_DB_GetBinValue(dbRd, "key/exponent", 0, NULL, 0, &expl);
+    if (expp==NULL || expl==0 || expl>(unsigned int)keySize) {
+      DBG_ERROR(AQHBCI_LOGDOMAIN, "Invalid key exponent length (%u, keySize=%d)", expl, keySize);
+      return;
+    }
     bpk=GWEN_Crypt_KeyRsa_fromModExp(keySize, modp, modl, expp, expl);
+    if (bpk==NULL) {
+      DBG_ERROR(AQHBCI_LOGDOMAIN, "Could not create RSA key from modulus/exponent");
+      return;
+    }
     GWEN_Crypt_Key_SetKeyNumber(bpk, keynum);
     GWEN_Crypt_Key_SetKeyVersion(bpk, keyver);
 
-    /* check if it was already verified and saved at the signature verification stage
-     * (this is implemented for RDH7 and RDH9 only at the moment) */
-    bpsk=AH_User_GetBankPubSignKey(user);
-    if (bpsk) {
-      int hasVerifiedFlag = GWEN_Crypt_KeyRsa_GetFlags(bpsk) & GWEN_CRYPT_KEYRSA_FLAGS_ISVERIFIED ;
-      if (hasVerifiedFlag == GWEN_CRYPT_KEYRSA_FLAGS_ISVERIFIED)
-        verified=1;
-    }
+    /* Only auto-accept keys if THIS response was validly signed by an already-verified bank sign key. */
+    verified=_isSignedByVerifiedBank(user, dbSecurity);
 
     /* commit the new key */
     if (strcasecmp(keytype, "S")==0) {
@@ -121,7 +172,7 @@ void AH_Job_Commit_Key(AH_JOB *j, GWEN_DB_NODE *dbRd)
         AH_User_SetBankPubSignKey(user, bpk);
       }
       else {
-        DBG_ERROR(AQHBCI_LOGDOMAIN, "Crypt key not imported.");
+        DBG_ERROR(AQHBCI_LOGDOMAIN, "Sign key not imported.");
       }
     }
     else if (strcasecmp(keytype, "V")==0) {
@@ -140,35 +191,45 @@ void AH_Job_Commit_Key(AH_JOB *j, GWEN_DB_NODE *dbRd)
     }
     else {
       char hashString[1024];
-      int expPadBytes=keySize-expl;
+      unsigned int expPadBytes=(unsigned int)keySize-expl;
+      unsigned int modPadBytes=(unsigned int)keySize-modl;
       uint8_t *mdPtr;
       unsigned int mdSize;
-      /* pad exponent to length of modulus */
+      /* pad exponent and modulus to keySize */
       GWEN_BUFFER *keyBuffer;
       GWEN_MDIGEST *md;
-      uint16_t i;
+      unsigned int i;
 
-      keyBuffer=GWEN_Buffer_new(NULL, 2*keySize, 0, 0);
-      GWEN_Buffer_FillWithBytes(keyBuffer, 0x0, expPadBytes);
-      GWEN_Buffer_AppendBytes(keyBuffer, (const char *)expp, expl);
-      GWEN_Buffer_AppendBytes(keyBuffer, (const char *)modp, keySize);
-      /*SHA256*/
-      md=GWEN_MDigest_Sha256_new();
-      GWEN_MDigest_Begin(md);
-      GWEN_MDigest_Update(md, (uint8_t *)GWEN_Buffer_GetStart(keyBuffer), 2*keySize);
-      GWEN_MDigest_End(md);
-      mdPtr=GWEN_MDigest_GetDigestPtr(md);
-      mdSize=GWEN_MDigest_GetDigestSize(md);
-      memset(hashString, 0, 1024);
-      for (i=0; i<mdSize; i++)
-        sprintf(hashString+3*i, "%02x ", *(mdPtr+i));
-      GWEN_MDigest_free(md);
-      DBG_ERROR(AQHBCI_LOGDOMAIN, "Received unknown server key: type=%s, num=%d, version=%d, hash=%s", keytype, keynum,
-                keyver, hashString);
-      GWEN_Gui_ProgressLog2(0,
-                            GWEN_LoggerLevel_Warning,
-                            I18N("Received unknown server key: type=%s, num=%d, version=%d, hash=%s"),
-                            keytype, keynum, keyver, hashString);
+      keyBuffer=GWEN_Buffer_new(NULL, (uint32_t)(2*keySize), 0, 0);
+      if (keyBuffer!=NULL) {
+        if (expPadBytes>0)
+          GWEN_Buffer_FillWithBytes(keyBuffer, 0x0, expPadBytes);
+        GWEN_Buffer_AppendBytes(keyBuffer, (const char *)expp, expl);
+        if (modPadBytes>0)
+          GWEN_Buffer_FillWithBytes(keyBuffer, 0x0, modPadBytes);
+        GWEN_Buffer_AppendBytes(keyBuffer, (const char *)modp, modl);
+        /* SHA256 */
+        md=GWEN_MDigest_Sha256_new();
+        if (md!=NULL) {
+          GWEN_MDigest_Begin(md);
+          GWEN_MDigest_Update(md, (const uint8_t *)GWEN_Buffer_GetStart(keyBuffer),
+                              GWEN_Buffer_GetUsedBytes(keyBuffer));
+          GWEN_MDigest_End(md);
+          mdPtr=GWEN_MDigest_GetDigestPtr(md);
+          mdSize=GWEN_MDigest_GetDigestSize(md);
+          memset(hashString, 0, sizeof(hashString));
+          for (i=0; i<mdSize && (i*3+3)<sizeof(hashString); i++)
+            sprintf(hashString+3*i, "%02x ", *(mdPtr+i));
+          GWEN_MDigest_free(md);
+          DBG_ERROR(AQHBCI_LOGDOMAIN, "Received unknown server key: type=%s, num=%d, version=%d, hash=%s", keytype,
+                    keynum, keyver, hashString);
+          GWEN_Gui_ProgressLog2(0,
+                                GWEN_LoggerLevel_Warning,
+                                I18N("Received unknown server key: type=%s, num=%d, version=%d, hash=%s"),
+                                keytype, keynum, keyver, hashString);
+        }
+        GWEN_Buffer_free(keyBuffer);
+      }
     }
     if (bpk)
       GWEN_Crypt_Key_free(bpk);

@@ -106,14 +106,14 @@ int AH_ImExporterSEPA_Export_Pain_001(AB_IMEXPORTER *ie,
     }
 
     /* create "DbtrAcct" */
-    GWEN_XMLNode_SetCharValueByPath(n, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES, "DbtrAcct/Id/IBAN", pmtinf->localIban);
+    AH_ImExporterSEPA_XmlSetCharValueByPathEscaped(n, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES, "DbtrAcct/Id/IBAN", pmtinf->localIban);
 
     /* create "DbtrAgt" */
     {
       const char *bic = pmtinf->localBic;
       if (bic && *bic)
-        GWEN_XMLNode_SetCharValueByPath(n, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES,
-                                        "DbtrAgt/FinInstnId/BIC", bic);
+        AH_ImExporterSEPA_XmlSetCharValueByPathEscaped(n, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES,
+                                                       "DbtrAgt/FinInstnId/BIC", bic);
       else {
         if (doctype[1] >= 3) { /* BIC not required since 001.003.02, but must be written as "Othr/Id/NOTPROVIDED" */
           GWEN_XMLNode_SetCharValueByPath(n, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES,
@@ -121,6 +121,7 @@ int AH_ImExporterSEPA_Export_Pain_001(AB_IMEXPORTER *ie,
         }
         else { /* For PAIN before 001.003.02, BIC is always required */
           DBG_ERROR(AQBANKING_LOGDOMAIN, "No local BIC, but is required");
+          AH_ImExporter_Sepa_PmtInf_List_free(pl);
           return GWEN_ERROR_BAD_DATA;
         }
       }
@@ -180,7 +181,7 @@ int AH_ImExporterSEPA_Export_Pain_001(AB_IMEXPORTER *ie,
             s=AB_Value_GetCurrency(tv);
             if (!s)
               s="EUR";
-            GWEN_XMLNode_SetProperty(nnnn, "Ccy", s);
+            AH_ImExporterSEPA_XmlSetPropertyEscaped(nnnn, "Ccy", s);
 
             nnnnn=GWEN_XMLNode_new(GWEN_XMLNodeTypeData, GWEN_Buffer_GetStart(tbuf));
             GWEN_XMLNode_AddChild(nnnn, nnnnn);
@@ -191,8 +192,8 @@ int AH_ImExporterSEPA_Export_Pain_001(AB_IMEXPORTER *ie,
         /* create "CdtrAgt" */
         s=AB_Transaction_GetRemoteBic(t);
         if (s && *s)
-          GWEN_XMLNode_SetCharValueByPath(nn, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES,
-                                          "CdtrAgt/FinInstnId/BIC", s);
+          AH_ImExporterSEPA_XmlSetCharValueByPathEscaped(nn, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES,
+                                                         "CdtrAgt/FinInstnId/BIC", s);
         else if (doctype[1]<3) { /* BIC not required since 001.003.03 */
           DBG_ERROR(AQBANKING_LOGDOMAIN, "No remote BIC");
           AB_Transaction_List2Iterator_free(it);

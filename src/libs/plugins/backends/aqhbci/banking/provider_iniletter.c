@@ -355,6 +355,12 @@ int _getIniLetterTxt1(AB_PROVIDER *pro, AB_USER *u, int useBankKey, GWEN_BUFFER 
     GWEN_Buffer_AppendString(lbuf, "\n");
   }
 
+  if (l>128) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Exponent too large for RDH1 INI letter (%u bytes)", l);
+    GWEN_Buffer_free(bbuf);
+    GWEN_Buffer_free(keybuf);
+    return GWEN_ERROR_BAD_DATA;
+  }
   GWEN_Buffer_FillWithBytes(keybuf, 0, 128-l);
   GWEN_Buffer_AppendBuffer(keybuf, bbuf);
   GWEN_Buffer_free(bbuf);
@@ -371,6 +377,7 @@ int _getIniLetterTxt1(AB_PROVIDER *pro, AB_USER *u, int useBankKey, GWEN_BUFFER 
     DBG_ERROR(AQHBCI_LOGDOMAIN, "Bad key.");
     GWEN_Gui_ProgressLog(0, GWEN_LoggerLevel_Error,
                          I18N("Bad key"));
+    GWEN_Buffer_free(keybuf);
     return GWEN_ERROR_BAD_DATA;
   }
 
@@ -391,6 +398,12 @@ int _getIniLetterTxt1(AB_PROVIDER *pro, AB_USER *u, int useBankKey, GWEN_BUFFER 
     GWEN_Buffer_AppendString(lbuf, "\n");
   }
 
+  if (l>128) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Modulus too large for RDH1 INI letter (%u bytes)", l);
+    GWEN_Buffer_free(bbuf);
+    GWEN_Buffer_free(keybuf);
+    return GWEN_ERROR_BAD_DATA;
+  }
   GWEN_Buffer_FillWithBytes(keybuf, 0, 128-l);
   GWEN_Buffer_AppendBuffer(keybuf, bbuf);
   GWEN_Buffer_free(bbuf);
@@ -658,6 +671,12 @@ int _getIniLetterHtml1(AB_PROVIDER *pro, AB_USER *u, int useBankKey, GWEN_BUFFER
     GWEN_Buffer_AppendString(lbuf, "<br>\n");
   }
 
+  if (l>128) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Exponent too large for RDH1 HTML INI letter (%u bytes)", l);
+    GWEN_Buffer_free(bbuf);
+    GWEN_Buffer_free(keybuf);
+    return GWEN_ERROR_BAD_DATA;
+  }
   GWEN_Buffer_FillWithBytes(keybuf, 0, 128-l);
   GWEN_Buffer_AppendBuffer(keybuf, bbuf);
   GWEN_Buffer_free(bbuf);
@@ -675,6 +694,7 @@ int _getIniLetterHtml1(AB_PROVIDER *pro, AB_USER *u, int useBankKey, GWEN_BUFFER
     DBG_ERROR(AQHBCI_LOGDOMAIN, "Bad key.");
     GWEN_Gui_ProgressLog(0, GWEN_LoggerLevel_Error,
                          I18N("Bad key"));
+    GWEN_Buffer_free(keybuf);
     return GWEN_ERROR_BAD_DATA;
   }
 
@@ -696,6 +716,12 @@ int _getIniLetterHtml1(AB_PROVIDER *pro, AB_USER *u, int useBankKey, GWEN_BUFFER
     GWEN_Buffer_AppendString(lbuf, "<br>\n");
   }
 
+  if (l>128) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Modulus too large for RDH1 HTML INI letter (%u bytes)", l);
+    GWEN_Buffer_free(bbuf);
+    GWEN_Buffer_free(keybuf);
+    return GWEN_ERROR_BAD_DATA;
+  }
   GWEN_Buffer_FillWithBytes(keybuf, 0, 128-l);
   GWEN_Buffer_AppendBuffer(keybuf, bbuf);
   GWEN_Buffer_free(bbuf);

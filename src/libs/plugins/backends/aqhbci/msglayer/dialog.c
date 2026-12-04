@@ -65,7 +65,6 @@ AH_DIALOG *AH_Dialog_new(AB_USER *u, AB_PROVIDER *pro)
   if (AH_HBCI_AddBankPath(h, u, pbuf)) {
     DBG_ERROR(AQHBCI_LOGDOMAIN,
               "Could not add bank path, cannot log");
-    GWEN_Buffer_free(pbuf);
   }
   else {
     GWEN_Buffer_AppendString(pbuf, AH_PATH_SEP "logs" AH_PATH_SEP);

@@ -361,6 +361,7 @@ static int _import_052_001_02_read_transaction(AB_IMEXPORTER *ie,
     rv=_import_052_001_02_read_transaction_details(ie, n, t, isCredit);
     if (rv<0) {
       DBG_INFO(AQBANKING_LOGDOMAIN, "here (%d)", rv);
+      AB_Transaction_free(t);
       return rv;
     }
   }
@@ -423,8 +424,12 @@ static int _import_052_001_02_report(AB_IMEXPORTER *ie,
                                                          AB_AccountSpec_GetBankCode(accountSpec),
                                                          AB_AccountSpec_GetAccountNumber(accountSpec),
                                                          AB_AccountType_Unknown);
-    assert(accountInfo);
     AB_AccountSpec_free(accountSpec);
+  }
+
+  if (accountInfo==NULL) {
+    DBG_ERROR(AQBANKING_LOGDOMAIN, "Missing <Acct> element in CAMT.052 report");
+    return GWEN_ERROR_BAD_DATA;
   }
 
   /* read balances */
