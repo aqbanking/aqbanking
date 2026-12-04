@@ -72,7 +72,7 @@ static AH_JOBQUEUE *_createQueueForStage1(AB_USER *user, AH_JOB *tanJob, AH_JOB 
 static AH_JOBQUEUE *_createQueueForStage2a(AB_USER *user, AH_JOB *tanJob2, AH_JOB *vppJob, AH_JOB *vpaJob, AH_JOB *workJob);
 static AH_JOBQUEUE *_createQueueForStage2b(AB_USER *user, AH_JOB *tanJob1, AH_JOB *vpaJob, AH_JOB *workJob);
 static AH_JOBQUEUE *_createQueueForStage2c(AB_USER *user, AH_JOB *tanJob1, const AH_JOB *workJob);
-static AH_JOBQUEUE *_createQueueForStageS(AB_USER *user, AH_JOB *tanJobS, AH_JOB *workJob);
+static AH_JOBQUEUE *_createQueueForStageS(AB_USER *user, AH_JOB *tanJobS, AH_JOB *vppJob, AH_JOB *vpaJob, AH_JOB *workJob);
 static int _setupTanJobStage2OrS(AH_JOB *tanJob2, const AH_JOB *workJob, const AH_JOB *tanJob1);
 static AH_JOB *_createTanJobStage1(AB_PROVIDER *provider, AB_USER *user, int jobVersion, const AH_JOB *workJob);
 static AH_JOB *_createTanJobStage2(AB_PROVIDER *provider, AH_DIALOG *dlg, const AH_JOB *workJob, const AH_JOB *tanJob1);
@@ -189,32 +189,42 @@ int _handleStage1(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, AH_JOB *tanJob1, AH_JOB 
 
   if (vppJob) {
     const char *s;
+    const AH_VOP_RESULT_LIST *resultList;
+    int hasOnlyMatches;
 
     s=AH_Job_VPP_GetVopMsg(vppJob);
+    resultList=AH_Job_VPP_GetResultList(vppJob);
+    hasOnlyMatches=(resultList==NULL || AH_VopResult_List_HasOnlyMatches(resultList))?1:0;
     DBG_DEBUG(AQHBCI_LOGDOMAIN, "VPP message: %s", s?s:"<no msg>");
 
-    if (AH_Job_HasResultWithCode(vppJob, 25)) {
-      DBG_INFO(AQHBCI_LOGDOMAIN, "Result of VOP: Names match.");
-      GWEN_Gui_ProgressLog(0, GWEN_LoggerLevel_Notice, I18N("Result of VOP: Names match."));
-    }
-    else if (AH_Job_HasResultWithCode(vppJob, 9210)) {
+    if (AH_Job_HasResultWithCode(vppJob, 9210)) {
       DBG_ERROR(AQHBCI_LOGDOMAIN, "Result of VOP: Transaction rejected (e.g. non-existent IBAN).");
       GWEN_Gui_ProgressLog(0, GWEN_LoggerLevel_Error, I18N("Result of VOP: Transaction rejected (e.g. non-existent IBAN)."));
       return GWEN_ERROR_GENERIC;
     }
-    else if (AH_Job_HasResultWithCode(vppJob, 3090)) {
-      const AH_VOP_RESULT_LIST *resultList;
-
-      resultList=AH_Job_VPP_GetResultList(vppJob);
-      if ((s && *s) || (resultList && AH_VopResult_List_GetCount(resultList))) {
-        /* only show dialog if either bank message or result list available */
-        DBG_INFO(AQHBCI_LOGDOMAIN, "Let user accept or reject VOP result");
-        rv=AH_OutboxCBox_LetUserConfirmVopResult(cbox, workJob, vppJob, s);
-        if (rv<0) {
-          DBG_ERROR(AQHBCI_LOGDOMAIN, "Aborted by user (%d)", rv);
-          GWEN_Gui_ProgressLog(0, GWEN_LoggerLevel_Error, I18N("Aborted by user."));
-          return rv;
-        }
+    else if (AH_Job_HasErrors(vppJob)) {
+      DBG_ERROR(AQHBCI_LOGDOMAIN, "Result of VOP: Bank reported an error during Verification of Payee.");
+      GWEN_Gui_ProgressLog(0, GWEN_LoggerLevel_Error, I18N("Result of VOP: Bank reported an error during Verification of Payee."));
+      return GWEN_ERROR_GENERIC;
+    }
+    else if (AH_Job_HasResultWithCode(vppJob, 3091) && hasOnlyMatches) {
+      DBG_INFO(AQHBCI_LOGDOMAIN, "Result of VOP: Verification of Payee not required.");
+      GWEN_Gui_ProgressLog(0, GWEN_LoggerLevel_Notice, I18N("Result of VOP: Verification of Payee not required."));
+    }
+    else if ((AH_Job_HasResultWithCode(vppJob, 25) || AH_Job_HasResultWithCode(vppJob, 20)) &&
+             !AH_Job_HasResultWithCode(vppJob, 3090) &&
+             hasOnlyMatches) {
+      DBG_INFO(AQHBCI_LOGDOMAIN, "Result of VOP: Names match.");
+      GWEN_Gui_ProgressLog(0, GWEN_LoggerLevel_Notice, I18N("Result of VOP: Names match."));
+    }
+    else {
+      /* Fail-closed: require explicit user confirmation for 3090, any non-match result, or unconfirmed VPP outcome */
+      DBG_INFO(AQHBCI_LOGDOMAIN, "Let user accept or reject VOP result");
+      rv=AH_OutboxCBox_LetUserConfirmVopResult(cbox, workJob, vppJob, s);
+      if (rv<0) {
+        DBG_ERROR(AQHBCI_LOGDOMAIN, "Aborted by user (%d)", rv);
+        GWEN_Gui_ProgressLog(0, GWEN_LoggerLevel_Error, I18N("Aborted by user."));
+        return rv;
       }
     }
   }
@@ -248,9 +258,16 @@ int _handleStage2(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, AH_JOB *tanJob1, AH_JOB 
     // TODO: send HKVPA if needed (shouldn't be necessary)
   }
   else if (AH_Job_HasResultWithCode(tanJob1, 3955)) { /* decoupled */
+    int pollCount=0;
+
     DBG_INFO(AQHBCI_LOGDOMAIN, "Decoupled (3955), waiting for user to approve transaction externally");
     do { /* loop until positive status response received */
-      rv=_sendTanAndReceiveResponseProcS(cbox, dlg, tanJob1, needVpa?vppJob:NULL, workJob);
+      if (pollCount>=60) {
+        DBG_ERROR(AQHBCI_LOGDOMAIN, "Decoupled TAN status polling exceeded maximum retries");
+        return GWEN_ERROR_TIMEOUT;
+      }
+      pollCount++;
+      rv=_sendTanAndReceiveResponseProcS(cbox, dlg, tanJob1, (needVpa && pollCount==1)?vppJob:NULL, workJob);
     } while (rv==1);
     if (rv!=0) {
       DBG_INFO(AQHBCI_LOGDOMAIN, "Error exchanging TAN status message (%d)", rv);
@@ -298,10 +315,17 @@ int _sendTanAndReceiveResponseProc2(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, AH_JOB
   tanJob2=_createTanJobStage2(provider, dlg, workJob, tanJob1);
   if (tanJob2==NULL) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here");
+    AH_Job_free(vpaJob);
     return GWEN_ERROR_GENERIC;
   }
 
   jobQueue=_createQueueForStage2a(user, tanJob2, vppJob, vpaJob, workJob);
+  if (jobQueue==NULL) {
+    DBG_INFO(AQHBCI_LOGDOMAIN, "here");
+    AH_Job_free(tanJob2);
+    AH_Job_free(vpaJob);
+    return GWEN_ERROR_GENERIC;
+  }
   AH_JobQueue_AddFlags(jobQueue, AH_JOBQUEUE_FLAGS_NEEDTAN);
   rv=_inputTanForQueueWithChallenges(cbox,
 				     dlg,
@@ -311,6 +335,7 @@ int _sendTanAndReceiveResponseProc2(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, AH_JOB
   if (rv<0) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
     AH_Job_free(tanJob2);
+    AH_Job_free(vpaJob);
     AH_JobQueue_free(jobQueue);
     return rv;
   }
@@ -319,6 +344,7 @@ int _sendTanAndReceiveResponseProc2(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, AH_JOB
   if (rv<0) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
     AH_Job_free(tanJob2);
+    AH_Job_free(vpaJob);
     AH_JobQueue_free(jobQueue);
     return rv;
   }
@@ -328,6 +354,7 @@ int _sendTanAndReceiveResponseProc2(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, AH_JOB
   if (rv) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
     AH_Job_free(tanJob2);
+    AH_Job_free(vpaJob);
     AH_JobQueue_free(jobQueue);
     return rv;
   }
@@ -343,6 +370,8 @@ int _sendTanAndReceiveResponseProc2(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, AH_JOB
   /* add all non-result response segments to workJob */
   AH_JobQueue_AddAllResponsesToJob(jobQueue, workJob);
 
+  AH_Job_free(tanJob2);
+  AH_Job_free(vpaJob);
   AH_JobQueue_free(jobQueue);
 
   return 0;
@@ -381,15 +410,23 @@ int _sendHKVPAandHKXXXandHKTAN(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, AH_JOB *vpp
   tanJob1=_createTanJobStage1(provider, user, AH_Dialog_GetTanJobVersion(dlg), workJob);
   if (tanJob1==NULL) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here");
+    AH_Job_free(vpaJob);
     return GWEN_ERROR_GENERIC;
   }
 
   jobQueue=_createQueueForStage2b(user, tanJob1, vpaJob, workJob);
+  if (jobQueue==NULL) {
+    DBG_INFO(AQHBCI_LOGDOMAIN, "here");
+    AH_Job_free(tanJob1);
+    AH_Job_free(vpaJob);
+    return GWEN_ERROR_GENERIC;
+  }
 
   rv=_sendAndRecvQueue(cbox, dlg, jobQueue);
   if (rv<0) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here");
     AH_Job_free(tanJob1);
+    AH_Job_free(vpaJob);
     AH_JobQueue_free(jobQueue);
     return rv;
   }
@@ -399,6 +436,7 @@ int _sendHKVPAandHKXXXandHKTAN(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, AH_JOB *vpp
   if (rv) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
     AH_Job_free(tanJob1);
+    AH_Job_free(vpaJob);
     AH_JobQueue_free(jobQueue);
     return rv;
   }
@@ -406,6 +444,7 @@ int _sendHKVPAandHKXXXandHKTAN(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, AH_JOB *vpp
   /* add all non-result response segments to workJob */
   AH_JobQueue_AddAllResponsesToJob(jobQueue, workJob);
 
+  AH_Job_free(vpaJob);
   AH_JobQueue_free(jobQueue);
 
   /* only send TAN challenge request if bank says it wants it! */
@@ -414,13 +453,22 @@ int _sendHKVPAandHKXXXandHKTAN(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, AH_JOB *vpp
   }
   else {
     if (AH_Job_HasResultWithCode(tanJob1, 3955)) { /* decoupled */
+      int pollCount=0;
+
       DBG_INFO(AQHBCI_LOGDOMAIN, "Decoupled (3955), waiting for user to approve transaction externally");
       do { /* loop until positive status response received */
+        if (pollCount>=60) {
+          DBG_ERROR(AQHBCI_LOGDOMAIN, "Decoupled TAN status polling exceeded maximum retries");
+          AH_Job_free(tanJob1);
+          return GWEN_ERROR_TIMEOUT;
+        }
+        pollCount++;
 	DBG_INFO(AQHBCI_LOGDOMAIN, "Waiting for user approval of the transfer");
 	rv=_sendTanAndReceiveResponseProcS(cbox, dlg, tanJob1, NULL, workJob);
       } while (rv==1);
       if (rv!=0) {
 	DBG_INFO(AQHBCI_LOGDOMAIN, "Error exchanging TAN status message (%d)", rv);
+        AH_Job_free(tanJob1);
 	return rv;
       }
     }
@@ -462,6 +510,11 @@ int _sendHKTANwithTAN(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, AH_JOB *tanJob1, AH_
   }
 
   jobQueue=_createQueueForStage2c(user, tanJob2, workJob);
+  if (jobQueue==NULL) {
+    DBG_INFO(AQHBCI_LOGDOMAIN, "here");
+    AH_Job_free(tanJob2);
+    return GWEN_ERROR_GENERIC;
+  }
   AH_JobQueue_AddFlags(jobQueue, AH_JOBQUEUE_FLAGS_NEEDTAN);
   rv=_inputTanForQueueWithChallenges(cbox,
 				     dlg,
@@ -492,7 +545,7 @@ int _sendHKTANwithTAN(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, AH_JOB *tanJob1, AH_
     return rv;
   }
 
-  // TODO: handle decoupled TAN!
+  /* TODO: handle decoupled TAN! */
 
   /* dispatch results from tanJob2 to workjob */
   _copySegResultsToJob(tanJob2, workJob);
@@ -505,6 +558,7 @@ int _sendHKTANwithTAN(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, AH_JOB *tanJob1, AH_
   /* add all non-result response segments to workJob */
   AH_JobQueue_AddAllResponsesToJob(jobQueue, workJob);
 
+  AH_Job_free(tanJob2);
   AH_JobQueue_free(jobQueue);
 
   return 0;
@@ -519,6 +573,7 @@ int _sendTanAndReceiveResponseProcS(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, AH_JOB
   int rv;
   AH_JOBQUEUE *jobQueue;
   AH_JOB *tanJob2;
+  AH_JOB *vpaJob=NULL;
   AB_USER *user;
 
   outbox=AH_OutboxCBox_GetOutbox(cbox);
@@ -531,20 +586,37 @@ int _sendTanAndReceiveResponseProcS(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, AH_JOB
     return rv;
   }
 
-  /* prepare HKTAN (process type 2) */
+  /* possibly create VPA job for initial decoupled Stage-S message */
+  if (vppJob) {
+    vpaJob=_createVpaJob(provider, user, vppJob, workJob);
+    if (vpaJob==NULL) {
+      DBG_INFO(AQHBCI_LOGDOMAIN, "here");
+      return GWEN_ERROR_GENERIC;
+    }
+  }
+
+  /* prepare HKTAN (process type S) */
   tanJob2=_createTanJobDecoupledStageS(provider, dlg, workJob, tanJob1);
   if (tanJob2==NULL) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here");
-    AH_Job_free(tanJob2);
+    AH_Job_free(vpaJob);
     return GWEN_ERROR_GENERIC;
   }
 
-  /* prepare second message (the one with the TAN) */
-  jobQueue=_createQueueForStageS(user, tanJob2, workJob);
+  /* prepare decoupled status message (including HKVPA when required) */
+  jobQueue=_createQueueForStageS(user, tanJob2, vppJob, vpaJob, workJob);
+  if (jobQueue==NULL) {
+    DBG_INFO(AQHBCI_LOGDOMAIN, "here");
+    AH_Job_free(tanJob2);
+    AH_Job_free(vpaJob);
+    return GWEN_ERROR_GENERIC;
+  }
 
   rv=_sendAndRecvQueue(cbox, dlg, jobQueue);
   if (rv<0) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+    AH_Job_free(tanJob2);
+    AH_Job_free(vpaJob);
     AH_JobQueue_free(jobQueue);
     return rv;
   }
@@ -552,6 +624,9 @@ int _sendTanAndReceiveResponseProcS(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, AH_JOB
   rv=AH_Job_Process(tanJob2, AH_Outbox_GetImExContext(outbox));
   if (rv) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+    AH_Job_free(tanJob2);
+    AH_Job_free(vpaJob);
+    AH_JobQueue_free(jobQueue);
     return rv;
   }
 
@@ -564,10 +639,14 @@ int _sendTanAndReceiveResponseProcS(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, AH_JOB
 
   if (AH_Job_HasResultWithCode(tanJob2, 3956)) { /* decoupled */
     DBG_INFO(AQHBCI_LOGDOMAIN, "Decoupled (3956), still waiting for user to approve transaction externally");
+    AH_Job_free(tanJob2);
+    AH_Job_free(vpaJob);
     AH_JobQueue_free(jobQueue);
     return 1;
   }
 
+  AH_Job_free(tanJob2);
+  AH_Job_free(vpaJob);
   AH_JobQueue_free(jobQueue);
   return 0;
 }
@@ -601,23 +680,33 @@ int _repeatJobUntilNoAttachPoint(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, AH_JOB *j
 {
   AH_OUTBOX *outbox;
   AB_USER *user;
+  int repeatCount=0;
 
   outbox=AH_OutboxCBox_GetOutbox(cbox);
   user=AH_Job_GetUser(j);
 
-  /* repeat sending job as long as the bank sends an attach point */
+  /* repeat sending job as long as the bank sends an attach point (bounded with backoff) */
   while(AH_Job_GetFlags(j) & AH_JOB_FLAGS_HASATTACHPOINT) {
     AH_JOBQUEUE *jobQueue;
+    unsigned int waitSec;
     int rv;
 
-    DBG_INFO(NULL, "Job has attach point, waiting and sending again");
-    sleep(2); /* TODO: use select from GUI! */
+    if (repeatCount>=30) {
+      DBG_ERROR(AQHBCI_LOGDOMAIN, "Attach-point polling exceeded maximum retries (%d)", repeatCount);
+      return GWEN_ERROR_TIMEOUT;
+    }
+    waitSec=(repeatCount<3)?2U:((repeatCount<10)?3U:5U);
+    repeatCount++;
+
+    DBG_INFO(NULL, "Job has attach point, waiting %u s and sending again (attempt %d)", waitSec, repeatCount);
+    sleep(waitSec); /* TODO: use select from GUI! */
     jobQueue=AH_JobQueue_new(user);
     AH_JobQueue_SubFlags(jobQueue, AH_JOBQUEUE_FLAGS_NEEDTAN);
     AH_Job_Attach(j);
     rv=AH_JobQueue_AddJob(jobQueue, j);
     if (rv!=AH_JobQueueAddResultOk) {
       DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+      AH_Job_free(j);
       AH_JobQueue_free(jobQueue);
       return rv;
     }
@@ -691,6 +780,7 @@ AH_JOBQUEUE *_createQueueForStage1(AB_USER *user, AH_JOB *tanJob, AH_JOB *vppJob
     rv=AH_JobQueue_AddJob(jobQueue, vppJob);
     if (rv!=AH_JobQueueAddResultOk) {
       DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+      AH_Job_free(vppJob);
       AH_JobQueue_free(jobQueue);
       return NULL;
     }
@@ -700,6 +790,7 @@ AH_JOBQUEUE *_createQueueForStage1(AB_USER *user, AH_JOB *tanJob, AH_JOB *vppJob
   rv=AH_JobQueue_AddJob(jobQueue, workJob);
   if (rv!=AH_JobQueueAddResultOk) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+    AH_Job_free(workJob);
     AH_JobQueue_free(jobQueue);
     return NULL;
   }
@@ -708,6 +799,7 @@ AH_JOBQUEUE *_createQueueForStage1(AB_USER *user, AH_JOB *tanJob, AH_JOB *vppJob
   rv=AH_JobQueue_AddJob(jobQueue, tanJob);
   if (rv!=AH_JobQueueAddResultOk) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+    AH_Job_free(tanJob);
     AH_JobQueue_free(jobQueue);
     return NULL;
   }
@@ -719,21 +811,48 @@ AH_JOBQUEUE *_createQueueForStage1(AB_USER *user, AH_JOB *tanJob, AH_JOB *vppJob
 
 
 
-AH_JOBQUEUE *_createQueueForStageS(AB_USER *user, AH_JOB *tanJobS, AH_JOB *workJob)
+AH_JOBQUEUE *_createQueueForStageS(AB_USER *user, AH_JOB *tanJobS, AH_JOB *vppJob, AH_JOB *vpaJob, AH_JOB *workJob)
 {
   AH_JOBQUEUE *jobQueue;
   int rv;
 
-  /* decoupled, only HKTAN needed */
-
   jobQueue=AH_JobQueue_new(user);
+  if (jobQueue==NULL) {
+    DBG_INFO(AQHBCI_LOGDOMAIN, "here");
+    return NULL;
+  }
   /* we don't need a TAN with this queue, because the TAN is conveyed externally via cellphone app */
   AH_JobQueue_SubFlags(jobQueue, AH_JOBQUEUE_FLAGS_NEEDTAN);
+
+  if (vpaJob) {
+    AH_Job_Attach(vpaJob);
+    rv=AH_JobQueue_AddJob(jobQueue, vpaJob);
+    if (rv!=AH_JobQueueAddResultOk) {
+      DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+      AH_Job_free(vpaJob);
+      AH_JobQueue_free(jobQueue);
+      return NULL;
+    }
+  }
+
+  if (vppJob && workJob) {
+    if (!AH_Job_HasResultWithCode(vppJob, 25) && !AH_Job_HasResultWithCode(vppJob, 20)) {
+      AH_Job_Attach(workJob);
+      rv=AH_JobQueue_AddJob(jobQueue, workJob);
+      if (rv!=AH_JobQueueAddResultOk) {
+        DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+        AH_Job_free(workJob);
+        AH_JobQueue_free(jobQueue);
+        return NULL;
+      }
+    }
+  }
 
   AH_Job_Attach(tanJobS);
   rv=AH_JobQueue_AddJob(jobQueue, tanJobS);
   if (rv!=AH_JobQueueAddResultOk) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+    AH_Job_free(tanJobS);
     AH_JobQueue_free(jobQueue);
     return NULL;
   }
@@ -759,18 +878,20 @@ AH_JOBQUEUE *_createQueueForStage2a(AB_USER *user, AH_JOB *tanJob2, AH_JOB *vppJ
     rv=AH_JobQueue_AddJob(jobQueue, vpaJob);
     if (rv!=AH_JobQueueAddResultOk) {
       DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+      AH_Job_free(vpaJob);
       AH_JobQueue_free(jobQueue);
       return NULL;
     }
   }
 
   if (vppJob && workJob) {
-    if (!AH_Job_HasResultWithCode(vppJob, 25) && !!AH_Job_HasResultWithCode(vppJob, 20)) {
+    if (!AH_Job_HasResultWithCode(vppJob, 25) && !AH_Job_HasResultWithCode(vppJob, 20)) {
       /* result "MATCH" not found, need to add workJob again */
       AH_Job_Attach(workJob);
       rv=AH_JobQueue_AddJob(jobQueue, workJob);
       if (rv!=AH_JobQueueAddResultOk) {
 	DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+	AH_Job_free(workJob);
 	AH_JobQueue_free(jobQueue);
 	return NULL;
       }
@@ -781,6 +902,7 @@ AH_JOBQUEUE *_createQueueForStage2a(AB_USER *user, AH_JOB *tanJob2, AH_JOB *vppJ
   rv=AH_JobQueue_AddJob(jobQueue, tanJob2);
   if (rv!=AH_JobQueueAddResultOk) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+    AH_Job_free(tanJob2);
     AH_JobQueue_free(jobQueue);
     return NULL;
   }
@@ -806,6 +928,7 @@ AH_JOBQUEUE *_createQueueForStage2b(AB_USER *user, AH_JOB *tanJob1, AH_JOB *vpaJ
     rv=AH_JobQueue_AddJob(jobQueue, vpaJob);
     if (rv!=AH_JobQueueAddResultOk) {
       DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+      AH_Job_free(vpaJob);
       AH_JobQueue_free(jobQueue);
       return NULL;
     }
@@ -815,6 +938,7 @@ AH_JOBQUEUE *_createQueueForStage2b(AB_USER *user, AH_JOB *tanJob1, AH_JOB *vpaJ
   rv=AH_JobQueue_AddJob(jobQueue, workJob);
   if (rv!=AH_JobQueueAddResultOk) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+    AH_Job_free(workJob);
     AH_JobQueue_free(jobQueue);
     return NULL;
   }
@@ -823,6 +947,7 @@ AH_JOBQUEUE *_createQueueForStage2b(AB_USER *user, AH_JOB *tanJob1, AH_JOB *vpaJ
   rv=AH_JobQueue_AddJob(jobQueue, tanJob1);
   if (rv!=AH_JobQueueAddResultOk) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+    AH_Job_free(tanJob1);
     AH_JobQueue_free(jobQueue);
     return NULL;
   }
@@ -847,6 +972,7 @@ AH_JOBQUEUE *_createQueueForStage2c(AB_USER *user, AH_JOB *tanJob1, const AH_JOB
   rv=AH_JobQueue_AddJob(jobQueue, tanJob1);
   if (rv!=AH_JobQueueAddResultOk) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+    AH_Job_free(tanJob1);
     AH_JobQueue_free(jobQueue);
     return NULL;
   }
