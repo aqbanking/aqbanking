@@ -219,19 +219,22 @@ int AB_Banking_GetSharedDataDir(const AB_BANKING *ab,
 {
   assert(ab);
   if (ab->dataDir) {
+    uint32_t nameStart;
+
     GWEN_Buffer_AppendString(buf, ab->dataDir);
     GWEN_Buffer_AppendString(buf, DIRSEP "shared" DIRSEP);
+    nameStart=GWEN_Buffer_GetUsedBytes(buf);
     if (GWEN_Text_EscapeToBufferTolerant(name, buf)) {
       DBG_ERROR(AQBANKING_LOGDOMAIN,
-                "Bad share name, aborting.");
-      abort();
+                "Bad share name.");
+      return GWEN_ERROR_INVALID;
     }
     else {
       char *s;
 
-      s=GWEN_Buffer_GetStart(buf);
+      s=GWEN_Buffer_GetStart(buf)+nameStart;
       while (*s) {
-        *s=tolower(*s);
+        *s=(char)tolower((unsigned char)*s);
         s++;
       }
     }

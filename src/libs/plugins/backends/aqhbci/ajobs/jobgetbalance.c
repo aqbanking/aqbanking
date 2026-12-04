@@ -352,12 +352,14 @@ int _jobApi_ProcessInvestmentAccount(AH_JOB *j, AB_IMEXPORTER_CONTEXT *ctx)
     rv=AH_Job_CheckEncryption(j, dbCurr);
     if (rv) {
       DBG_INFO(AQHBCI_LOGDOMAIN, "Compromised security (encryption)");
+      GWEN_Buffer_free(tbooked);
       AH_Job_SetStatus(j, AH_JobStatusError);
       return rv;
     }
     rv=AH_Job_CheckSignature(j, dbCurr);
     if (rv) {
       DBG_INFO(AQHBCI_LOGDOMAIN, "Compromised security (signature)");
+      GWEN_Buffer_free(tbooked);
       AH_Job_SetStatus(j, AH_JobStatusError);
       return rv;
     }

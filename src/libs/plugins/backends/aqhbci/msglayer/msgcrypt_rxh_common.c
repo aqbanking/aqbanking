@@ -235,7 +235,7 @@ const RXH_PARAMETER *AH_MsgRxh_GetParameters(AH_CRYPT_MODE cryptMode, int rxhVer
 
   switch (cryptMode) {
   case AH_CryptMode_Rdh:
-    if (rxhVersion<11)
+    if (rxhVersion>=0 && rxhVersion<11)
       rParams=rdh_parameter[rxhVersion];
     if (rParams == NULL) {
       DBG_ERROR(AQHBCI_LOGDOMAIN, "Profile RDH%d is not supported!", rxhVersion);
@@ -243,10 +243,10 @@ const RXH_PARAMETER *AH_MsgRxh_GetParameters(AH_CRYPT_MODE cryptMode, int rxhVer
     }
     break;
   case AH_CryptMode_Rah:
-    if (rxhVersion<11)
+    if (rxhVersion>=0 && rxhVersion<11)
       rParams=rah_parameter[rxhVersion];
     if (rParams == NULL) {
-      DBG_ERROR(AQHBCI_LOGDOMAIN, "Profile RDH%d is not supported!", rxhVersion);
+      DBG_ERROR(AQHBCI_LOGDOMAIN, "Profile RAH%d is not supported!", rxhVersion);
       return NULL;
     }
     break;
@@ -485,24 +485,10 @@ int AH_Msg_SignRxh(AH_MSG *hmsg,
 
   /* get correct parameters */
   rxhVersion = AH_User_GetRdhType(su);
-  switch (AH_User_GetCryptMode(su)) {
-  case AH_CryptMode_Rdh:
-    rxh_parameter=rdh_parameter[rxhVersion];
-    if (rxh_parameter == NULL) {
-      DBG_ERROR(AQHBCI_LOGDOMAIN, "Profile RDH%d is not supported!", rxhVersion);
-      return AB_ERROR_NOT_INIT;
-    }
-    break;
-  case AH_CryptMode_Rah:
-    rxh_parameter=rah_parameter[rxhVersion];
-    if (rxh_parameter == NULL) {
-      DBG_ERROR(AQHBCI_LOGDOMAIN, "Profile RAH%d is not supported!", rxhVersion);
-      return AB_ERROR_NOT_INIT;
-    }
-    break;
-  default:
+  rxh_parameter=AH_MsgRxh_GetParameters(AH_User_GetCryptMode(su), rxhVersion);
+  if (rxh_parameter==NULL) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Unsupported RXH profile/version (%d)", rxhVersion);
     return AB_ERROR_NOT_INIT;
-
   }
 
   GWEN_MsgEngine_SetMode(e, AH_CryptMode_toString(rxh_parameter->protocol));
@@ -769,6 +755,9 @@ int AH_Msg_SignRxh(AH_MSG *hmsg,
       GWEN_Crypt_PaddAlgo_SetPaddSize(algo, GWEN_Crypt_Token_KeyInfo_GetKeySize(ki));
       break;
     default:
+      GWEN_MDigest_free(md);
+      GWEN_Buffer_free(sigbuf);
+      GWEN_Buffer_free(hbuf);
       return GWEN_ERROR_INTERNAL;
     }
 

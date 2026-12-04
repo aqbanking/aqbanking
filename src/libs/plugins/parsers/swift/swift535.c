@@ -115,7 +115,7 @@ int AHB_SWIFT535_Parse_97A(const AHB_SWIFT_TAG *tg,
     /* get account number */
     if (*p) {
       p2=p;
-      while (*p2 && isdigit(*p2))
+      while (*p2 && isdigit((unsigned char)*p2))
         p2++;
       if (p2==p) {
         DBG_INFO(AQBANKING_LOGDOMAIN,

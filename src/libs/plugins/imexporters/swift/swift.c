@@ -206,6 +206,7 @@ int AH_ImExporterSWIFT__ImportFromGroup(AB_IMEXPORTER_CONTEXT *ctx,
         DBG_ERROR(AQBANKING_LOGDOMAIN, "Error in config file");
         GWEN_Gui_ProgressLog(0, GWEN_LoggerLevel_Error,
                              I18N("Error in config file"));
+        GWEN_Gui_ProgressEnd(progressId);
         return GWEN_ERROR_GENERIC;
       }
 
@@ -389,6 +390,7 @@ int _importSecuritiesFromGroup(AB_IMEXPORTER_CONTEXT *ctx, GWEN_DB_NODE *db)
           }
           else {
             AB_Security_SetUnitPriceDate(sec, ti);
+            GWEN_Time_free(ti);
           }
         }
 

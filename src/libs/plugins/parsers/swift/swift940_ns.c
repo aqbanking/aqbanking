@@ -37,7 +37,7 @@ int AHB_SWIFT940_Parse_NS(const AHB_SWIFT_TAG *tg, uint32_t flags, GWEN_DB_NODE 
     code=0;
     /* read code */
     if (strlen(p)>2) {
-      if (isdigit(p[0]) && isdigit(p[1])) {
+      if (isdigit((unsigned char)p[0]) && isdigit((unsigned char)p[1])) {
         /* starts with a two digit number */
         code=(((p[0]-'0')*10) + (p[1]-'0'));
         p+=2;

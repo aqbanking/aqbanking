@@ -108,6 +108,7 @@ int AH_Job_GetDepot_Process(AH_JOB *j, AB_IMEXPORTER_CONTEXT *ctx)
     return rv;
   }
 
+  GWEN_Buffer_free(dataBuf);
   return 0;
 }
 

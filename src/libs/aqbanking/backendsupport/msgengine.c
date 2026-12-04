@@ -181,25 +181,25 @@ int AB_MsgEngine_TypeRead(GWEN_MSGENGINE *e,
       c=GWEN_Buffer_ReadByte(msgbuf);
       if (c==-1)
         return -1;
-      value=(((unsigned char)(c&0xff)<<8));
+      value=(uint16_t)(((unsigned int)(c & 0xff))<<8);
       c=GWEN_Buffer_ReadByte(msgbuf);
       if (c==-1)
         return -1;
-      value|=(unsigned char)((c&0xff));
+      value|=(uint16_t)((unsigned int)(c & 0xff));
     } /* if bigEndian */
     else {
       c=GWEN_Buffer_ReadByte(msgbuf);
       if (c==-1)
         return -1;
-      value=(unsigned char)((c&0xff));
+      value=(uint16_t)((unsigned int)(c & 0xff));
       c=GWEN_Buffer_ReadByte(msgbuf);
       if (c==-1)
         return -1;
-      value|=(unsigned char)(((c&0xff)<<8));
+      value|=(uint16_t)(((unsigned int)(c & 0xff))<<8);
     }
     if (isBCD)
       value=AB_MsgEngine__FromBCD(value);
-    snprintf(numbuf, sizeof(numbuf), "%d", (unsigned int)value);
+    snprintf(numbuf, sizeof(numbuf), "%u", (unsigned int)value);
     if (GWEN_Buffer_AppendString(vbuf, numbuf)) {
       DBG_INFO(AQBANKING_LOGDOMAIN, "here");
       return -1;
@@ -220,41 +220,41 @@ int AB_MsgEngine_TypeRead(GWEN_MSGENGINE *e,
       c=GWEN_Buffer_ReadByte(msgbuf);
       if (c==-1)
         return -1;
-      value=(((unsigned char)(c&0xff)<<24));
+      value=((uint32_t)(c & 0xff))<<24;
       c=GWEN_Buffer_ReadByte(msgbuf);
       if (c==-1)
         return -1;
-      value|=(((unsigned char)(c&0xff)<<16));
+      value|=((uint32_t)(c & 0xff))<<16;
       c=GWEN_Buffer_ReadByte(msgbuf);
       if (c==-1)
         return -1;
-      value|=(((unsigned char)(c&0xff)<<8));
+      value|=((uint32_t)(c & 0xff))<<8;
       c=GWEN_Buffer_ReadByte(msgbuf);
       if (c==-1)
         return -1;
-      value|=(unsigned char)((c&0xff));
+      value|=(uint32_t)(c & 0xff);
     } /* if bigEndian */
     else {
       c=GWEN_Buffer_ReadByte(msgbuf);
       if (c==-1)
         return -1;
-      value=(unsigned char)((c&0xff));
+      value=(uint32_t)(c & 0xff);
       c=GWEN_Buffer_ReadByte(msgbuf);
       if (c==-1)
         return -1;
-      value|=(unsigned char)(((c&0xff)<<8));
+      value|=((uint32_t)(c & 0xff))<<8;
       c=GWEN_Buffer_ReadByte(msgbuf);
       if (c==-1)
         return -1;
-      value|=(unsigned char)(((c&0xff)<<16));
+      value|=((uint32_t)(c & 0xff))<<16;
       c=GWEN_Buffer_ReadByte(msgbuf);
       if (c==-1)
         return -1;
-      value|=(unsigned char)(((c&0xff)<<24));
+      value|=((uint32_t)(c & 0xff))<<24;
     }
     if (isBCD)
       value=AB_MsgEngine__FromBCD(value);
-    snprintf(numbuf, sizeof(numbuf), "%d", (unsigned int)value);
+    snprintf(numbuf, sizeof(numbuf), "%u", (unsigned int)value);
     if (GWEN_Buffer_AppendString(vbuf, numbuf)) {
       DBG_INFO(AQBANKING_LOGDOMAIN, "here");
       return -1;
