@@ -154,7 +154,10 @@ int AH_OutboxCBox_InputTanWithChallenge(AH_OUTBOX_CBOX *cbox,
   user=AH_OutboxCBox_GetUser(cbox);
 
   tanMethodDescription=AH_Dialog_GetTanMethodDescription(dialog);
-  assert(tanMethodDescription);
+  if (tanMethodDescription==NULL) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "No TAN method description available for challenge");
+    return GWEN_ERROR_BAD_DATA;
+  }
 
   rv=AH_Provider_InputTanWithChallenge(provider,
                                        user,

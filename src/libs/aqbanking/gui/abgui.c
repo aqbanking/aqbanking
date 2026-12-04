@@ -209,7 +209,10 @@ int GWENHYWFAR_CB _checkCert(GWEN_GUI *gui, const GWEN_SSLCERTDESCR *cd, GWEN_SY
   if (rv<0) {
     /* fallback */
     DBG_WARN(AQBANKING_LOGDOMAIN, "Could not lock certs db, asking user (%d)", rv);
-    result=xgui->checkCertFn(gui, cd, sio, guiid);
+    if (xgui->checkCertFn)
+      result=xgui->checkCertFn(gui, cd, sio, guiid);
+    else
+      result=GWEN_ERROR_USER_ABORTED;
   }
   else {
     GWEN_DB_NODE *dbCerts=NULL;

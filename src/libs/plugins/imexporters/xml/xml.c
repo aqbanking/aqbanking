@@ -704,6 +704,7 @@ int _readSecuritiesFromDb(AB_IMEXPORTER_CONTEXT *ctx, GWEN_DB_NODE *dbData)
         ti=GWEN_Time_fromString(s, "YYYYMMDDhhmmss");
         if (ti==NULL) {
           DBG_ERROR(AQBANKING_LOGDOMAIN, "Bad value for unitPriceDate: %s", s);
+          AB_Security_free(sec);
           return GWEN_ERROR_GENERIC;
         }
         AB_Security_SetUnitPriceDate(sec, ti);

@@ -59,7 +59,9 @@ int AHB_SWIFT940_Parse_86(const AHB_SWIFT_TAG *tg, uint32_t flags, GWEN_DB_NODE 
   assert(p);
   isStructured=0;
   code=999;
-  if ((strlen(p)>3) && isdigit(p[0]) && isdigit(p[1]) && isdigit(p[2]) && p[3]=='?') {
+  if ((strlen(p)>3) &&
+      isdigit((unsigned char)p[0]) && isdigit((unsigned char)p[1]) && isdigit((unsigned char)p[2]) &&
+      p[3]=='?') {
     /* it is structured, get the code */
     code=(((p[0]-'0')*100) + ((p[1]-'0')*10) + (p[2]-'0'));
     isStructured=1;
@@ -258,10 +260,10 @@ int _readSepaTags(const char *sPurpose, GWEN_DB_NODE *dbSepaTags)
   while (*s) {
     /* look for begin of next tag */
     while (*s) {
-      if ((*s && isalpha(*s)) &&
-          (s[1] && isalpha(s[1])) &&
-          (s[2] && isalpha(s[2])) &&
-          (s[3] && isalpha(s[3])) &&
+      if ((*s && isalpha((unsigned char)*s)) &&
+          (s[1] && isalpha((unsigned char)s[1])) &&
+          (s[2] && isalpha((unsigned char)s[2])) &&
+          (s[3] && isalpha((unsigned char)s[3])) &&
           s[4]=='+') {
         if (strncasecmp(s, "EREF+", 5)==0 ||
             strncasecmp(s, "KREF+", 5)==0 ||
@@ -323,7 +325,7 @@ int _storeSepaTag(const char *sTagStart, int tagLen, GWEN_DB_NODE *dbSepaTags)
     /* remove leading blanks */
     sPayload=sTagStart+5;
     tagLen-=5;
-    while (tagLen>0 && *sPayload && isblank(*sPayload)) {
+    while (tagLen>0 && *sPayload && isblank((unsigned char)*sPayload)) {
       sPayload++;
       tagLen--;
     }
@@ -331,7 +333,7 @@ int _storeSepaTag(const char *sTagStart, int tagLen, GWEN_DB_NODE *dbSepaTags)
     /* remove trailing blanks */
     if (tagLen>0) {
       while (tagLen>0) {
-        if (!isblank(sPayload[tagLen-1]))
+        if (!isblank((unsigned char)sPayload[tagLen-1]))
           break;
         tagLen--;
       }
@@ -464,7 +466,7 @@ void _parseTransactionData(const char *p, GWEN_DB_NODE *dbData, uint32_t flags)
 
       p3=p1;
       while (*p3) {
-        *p3=toupper(*p3);
+        *p3=(char)toupper((unsigned char)*p3);
         p3++;
       }
       kto=strstr(p1, "KTO/BLZ ");
@@ -478,7 +480,7 @@ void _parseTransactionData(const char *p, GWEN_DB_NODE *dbData, uint32_t flags)
           blz++;
 
           p3=blz;
-          while (*p3 && isdigit(*p3))
+          while (*p3 && isdigit((unsigned char)*p3))
             p3++;
           *p3=0;
 

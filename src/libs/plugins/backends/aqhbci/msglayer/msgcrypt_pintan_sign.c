@@ -31,6 +31,8 @@ static int _createAndInsertSigHead(AH_MSG *hmsg, AB_USER *su, GWEN_MSGENGINE *e,
 static int _createAndAppendSigTail(AH_MSG *hmsg, AB_USER *su, GWEN_MSGENGINE *e, const char *ctrlref);
 static GWEN_BUFFER *_pinTanCreateSigHead(AH_MSG *hmsg, AB_USER *su, GWEN_MSGENGINE *e, const char *ctrlref);
 static GWEN_BUFFER *_pinTanCreateSigTail(AH_MSG *hmsg, AB_USER *su, GWEN_MSGENGINE *e, const char *ctrlref);
+static void _wipeMemory(void *ptr, size_t len);
+static void _wipeBuffer(GWEN_BUFFER *buf);
 
 
 
@@ -106,6 +108,31 @@ int _createAndInsertSigHead(AH_MSG *hmsg, AB_USER *su, GWEN_MSGENGINE *e, const 
 
 
 
+void _wipeMemory(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  if (p==NULL)
+    return;
+  while (len--)
+    *p++=0;
+}
+
+
+
+void _wipeBuffer(GWEN_BUFFER *buf)
+{
+  if (buf) {
+    char *s=GWEN_Buffer_GetStart(buf);
+    uint32_t used=GWEN_Buffer_GetUsedBytes(buf);
+
+    if (s && used)
+      _wipeMemory(s, (size_t)used);
+  }
+}
+
+
+
 int _createAndAppendSigTail(AH_MSG *hmsg, AB_USER *su, GWEN_MSGENGINE *e, const char *ctrlref)
 {
   GWEN_BUFFER *hbuf;
@@ -120,11 +147,13 @@ int _createAndAppendSigTail(AH_MSG *hmsg, AB_USER *su, GWEN_MSGENGINE *e, const 
   DBG_DEBUG(AQHBCI_LOGDOMAIN, "Appending signature tail");
   if (GWEN_Buffer_AppendBuffer(hmsg->buffer, hbuf)) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here");
+    _wipeBuffer(hbuf);
     GWEN_Buffer_free(hbuf);
     return GWEN_ERROR_MEMORY_FULL;
   }
   DBG_DEBUG(AQHBCI_LOGDOMAIN, "Appending signature tail: done");
 
+  _wipeBuffer(hbuf);
   GWEN_Buffer_free(hbuf);
   return 0;
 }
@@ -225,17 +254,18 @@ GWEN_BUFFER *_pinTanCreateSigTail(AH_MSG *hmsg, AB_USER *su, GWEN_MSGENGINE *e, 
 
   /* handle pin */
   memset(pin, 0, sizeof(pin));
-  rv=AH_User_InputPin(su, pin, 4, sizeof(pin), 0);
+  rv=AH_User_InputPin(su, pin, 4, (int)(sizeof(pin)-1), 0);
   if (rv<0) {
     DBG_ERROR(AQHBCI_LOGDOMAIN, "Error getting pin from medium (%d)", rv);
     GWEN_DB_Group_free(cfg);
+    _wipeBuffer(hbuf);
     GWEN_Buffer_free(hbuf);
-    memset(pin, 0, sizeof(pin));
+    _wipeMemory(pin, sizeof(pin));
     return NULL;
   }
   GWEN_DB_SetCharValue(cfg, GWEN_DB_FLAGS_DEFAULT, "pin", pin);
   AH_Msg_SetPin(hmsg, pin);
-  memset(pin, 0, sizeof(pin));
+  _wipeMemory(pin, sizeof(pin));
 
   /* handle tan */
   if (hmsg->needTan) {
@@ -249,15 +279,18 @@ GWEN_BUFFER *_pinTanCreateSigTail(AH_MSG *hmsg, AB_USER *su, GWEN_MSGENGINE *e, 
 
       memset(tan, 0, sizeof(tan));
       DBG_NOTICE(AQHBCI_LOGDOMAIN, "Asking for TAN");
-      rv=AH_User_InputTan(su, tan, 4, sizeof(tan));
+      rv=AH_User_InputTan(su, tan, 4, (int)(sizeof(tan)-1));
       if (rv<0) {
         DBG_ERROR(AQHBCI_LOGDOMAIN, "Error getting TAN from medium");
+        _wipeMemory(tan, sizeof(tan));
         GWEN_DB_Group_free(cfg);
+        _wipeBuffer(hbuf);
         GWEN_Buffer_free(hbuf);
         return NULL;
       }
       GWEN_DB_SetCharValue(cfg, GWEN_DB_FLAGS_DEFAULT, "tan", tan);
       AH_Msg_SetTan(hmsg, tan);
+      _wipeMemory(tan, sizeof(tan));
     }
   }
   else {
@@ -267,6 +300,7 @@ GWEN_BUFFER *_pinTanCreateSigTail(AH_MSG *hmsg, AB_USER *su, GWEN_MSGENGINE *e, 
   rv=AH_Msg_GenerateAndAddSegment(e, "SigTail", cfg, hbuf);
   if (rv<0) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+    _wipeBuffer(hbuf);
     GWEN_Buffer_free(hbuf);
     GWEN_DB_Group_free(cfg);
     return NULL;
