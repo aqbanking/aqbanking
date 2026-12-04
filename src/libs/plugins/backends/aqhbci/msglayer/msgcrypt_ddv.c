@@ -538,6 +538,7 @@ int AH_Msg_EncryptDdv(AH_MSG *hmsg)
       DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
       GWEN_Buffer_free(mbuf);
       GWEN_Crypt_Key_free(sk);
+      return rv;
     }
   }
   GWEN_Crypt_Key_free(sk);
@@ -551,7 +552,6 @@ int AH_Msg_EncryptDdv(AH_MSG *hmsg)
   if (!node) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "Segment \"CryptHead\" not found");
     GWEN_Buffer_free(mbuf);
-    GWEN_Crypt_Key_free(sk);
     return GWEN_ERROR_INTERNAL;
   }
 
@@ -869,6 +869,9 @@ int AH_Msg_VerifyDdv(AH_MSG *hmsg, GWEN_DB_NODE *gr)
   char *dataStart;
   unsigned int dataLength;
   unsigned int i;
+  unsigned int sigCount;
+  uint32_t bufUsed;
+  int dataBeginInt;
   AB_USER *u;
   GWEN_CRYPT_TOKEN *ct;
   const GWEN_CRYPT_TOKEN_CONTEXT *ctx;
@@ -973,26 +976,37 @@ int AH_Msg_VerifyDdv(AH_MSG *hmsg, GWEN_DB_NODE *gr)
     return 0;
   }
 
-  /* store begin of signed data */
-  dataBegin=GWEN_DB_GetIntValue(n, "segment/pos", 0, 0);
-  if (!dataBegin) {
-    DBG_ERROR(AQHBCI_LOGDOMAIN, "No position specifications in segment");
+  if (hmsg->buffer==NULL) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Missing message buffer for DDV verification");
     GWEN_List_free(sigheads);
     return GWEN_ERROR_BAD_DATA;
   }
+  bufUsed=GWEN_Buffer_GetUsedBytes(hmsg->buffer);
+
+  /* store begin of signed data */
+  dataBeginInt=GWEN_DB_GetIntValue(n, "segment/pos", 0, -1);
+  if (dataBeginInt<=0 || (uint32_t)dataBeginInt>bufUsed) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Invalid position specifications in segment (%d, buf=%u)", dataBeginInt, bufUsed);
+    GWEN_List_free(sigheads);
+    return GWEN_ERROR_BAD_DATA;
+  }
+  dataBegin=(unsigned int)dataBeginInt;
 
   /* now get first signature tail */
   while (n) {
     if (strcasecmp(GWEN_DB_GroupName(n), "SigTail")==0) {
+      int currposInt;
       unsigned int currpos;
 
       /* found a signature tail */
-      currpos=GWEN_DB_GetIntValue(n, "segment/pos", 0, 0);
-      if (!currpos || dataBegin>currpos) {
-        DBG_ERROR(AQHBCI_LOGDOMAIN, "Bad position specification in Signature tail");
+      currposInt=GWEN_DB_GetIntValue(n, "segment/pos", 0, -1);
+      if (currposInt<=0 || (uint32_t)currposInt>bufUsed || (unsigned int)currposInt<dataBegin) {
+        DBG_ERROR(AQHBCI_LOGDOMAIN, "Bad position specification in Signature tail (%d, dataBegin=%u, buf=%u)",
+                  currposInt, dataBegin, bufUsed);
         GWEN_List_free(sigheads);
         return GWEN_ERROR_BAD_DATA;
       }
+      currpos=(unsigned int)currposInt;
       dataLength=currpos-dataBegin;
       break;
     }
@@ -1049,7 +1063,8 @@ int AH_Msg_VerifyDdv(AH_MSG *hmsg, GWEN_DB_NODE *gr)
 
   /* ok, now verify all signatures */
   dataStart=GWEN_Buffer_GetStart(hmsg->buffer)+dataBegin;
-  for (i=0; i< GWEN_List_GetSize(sigtails); i++) {
+  sigCount=GWEN_List_GetSize(sigtails);
+  for (i=0; i<sigCount; i++) {
     GWEN_DB_NODE *sighead;
     GWEN_DB_NODE *sigtail;
     const uint8_t *p;
@@ -1090,17 +1105,31 @@ int AH_Msg_VerifyDdv(AH_MSG *hmsg, GWEN_DB_NODE *gr)
     /* hash signature head and data */
     if (1) {
       GWEN_MDIGEST *md;
+      int sigHeadPosInt;
+      int sigHeadLenInt;
+      uint32_t sigHeadPos;
+
+      sigHeadPosInt=GWEN_DB_GetIntValue(sighead, "segment/pos", 0, -1);
+      sigHeadLenInt=GWEN_DB_GetIntValue(sighead, "segment/length", 0, -1);
+      if (sigHeadPosInt<0 || sigHeadLenInt<0) {
+        DBG_ERROR(AQHBCI_LOGDOMAIN, "Invalid DDV signature head bounds (pos=%d, len=%d)",
+                  sigHeadPosInt, sigHeadLenInt);
+        GWEN_List_free(sigheads);
+        GWEN_List_free(sigtails);
+        return GWEN_ERROR_BAD_DATA;
+      }
+      sigHeadPos=(uint32_t)sigHeadPosInt;
+      l=(uint32_t)sigHeadLenInt;
+      if (sigHeadPos>bufUsed || l>(bufUsed-sigHeadPos)) {
+        DBG_ERROR(AQHBCI_LOGDOMAIN, "DDV signature head out of buffer bounds (pos=%u, len=%u, buf=%u)",
+                  sigHeadPos, l, bufUsed);
+        GWEN_List_free(sigheads);
+        GWEN_List_free(sigtails);
+        return GWEN_ERROR_BAD_DATA;
+      }
 
       /* hash sighead + data */
-      p=(const uint8_t *)GWEN_Buffer_GetStart(hmsg->buffer);
-      p+=GWEN_DB_GetIntValue(sighead,
-                             "segment/pos",
-                             0,
-                             0);
-      l=GWEN_DB_GetIntValue(sighead,
-                            "segment/length",
-                            0,
-                            0);
+      p=(const uint8_t *)GWEN_Buffer_GetStart(hmsg->buffer)+sigHeadPos;
 
       md=GWEN_MDigest_Rmd160_new();
       rv=GWEN_MDigest_Begin(md);

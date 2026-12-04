@@ -25,6 +25,18 @@
 #ifdef OS_WIN32
 #  include <io.h>
 #endif
+#ifdef ENABLE_GUI_CALLBACK_FOR_OPTICAL_TAN
+#  include <ctype.h>
+#  include <string.h>
+#  ifdef OS_WIN32
+#    include <process.h>
+#  else
+#    include <errno.h>
+#    include <sys/types.h>
+#    include <sys/wait.h>
+#    include <unistd.h>
+#  endif
+#endif
 
 
 
@@ -51,6 +63,11 @@ static int GWENHYWFAR_CB _writeDialogPrefs(GWEN_GUI *gui, const char *groupName,
 static int GWENHYWFAR_CB _readDialogPrefs(GWEN_GUI *gui, const char *groupName, const char *altName, GWEN_DB_NODE **pDb);
 static int _hashPair(const char *token, const char *pin, GWEN_BUFFER *buf);
 #ifdef ENABLE_GUI_CALLBACK_FOR_OPTICAL_TAN
+static int _isSafeOpticalMimeType(const char *s);
+#ifdef OS_WIN32
+static char *_quoteWin32Arg(const char *s);
+#endif
+static int _runOpticalTanTool(const char *tool, const char *mimeType, const char *challenge);
 static int GWENHYWFAR_CB _getPasswordCli(GWEN_GUI *gui,
 					 uint32_t flags,
 					 const char *token,
@@ -387,6 +404,173 @@ int GWENHYWFAR_CB _writeDialogPrefs(GWEN_GUI *gui, const char *groupName, GWEN_D
 
 
 #ifdef ENABLE_GUI_CALLBACK_FOR_OPTICAL_TAN
+static int _isSafeOpticalMimeType(const char *s)
+{
+  size_t len=0;
+  size_t slashCount=0;
+  size_t partLen=0;
+
+  if (s==NULL || *s=='\0')
+    return 0;
+  while (*s) {
+    unsigned char c=(unsigned char)*s;
+
+    len++;
+    if (len>128)
+      return 0;
+    if (c=='/') {
+      if (partLen==0 || slashCount>0)
+        return 0;
+      slashCount++;
+      partLen=0;
+    }
+    else if (isalnum(c) || c=='.' || c=='+' || c=='-') {
+      if (partLen==0 && c=='-')
+        return 0;
+      partLen++;
+    }
+    else {
+      return 0;
+    }
+    s++;
+  }
+  return (slashCount==1 && partLen>0)?1:0;
+}
+
+
+
+#ifdef OS_WIN32
+static char *_quoteWin32Arg(const char *s)
+{
+  size_t len=2;
+  const char *p;
+  char *out;
+  char *dst;
+  size_t bsCount=0;
+
+  if (s==NULL)
+    return NULL;
+  for (p=s; *p; p++) {
+    if (*p=='\r' || *p=='\n')
+      return NULL;
+    if (*p=='\\') {
+      bsCount++;
+      len++;
+    }
+    else if (*p=='"') {
+      len+=bsCount+2;
+      bsCount=0;
+    }
+    else {
+      bsCount=0;
+      len++;
+    }
+  }
+  len+=bsCount;
+
+  out=(char *)malloc(len+1);
+  if (out==NULL)
+    return NULL;
+  dst=out;
+  *dst++='"';
+  bsCount=0;
+  for (p=s; *p; p++) {
+    if (*p=='\\') {
+      bsCount++;
+      *dst++='\\';
+    }
+    else if (*p=='"') {
+      while (bsCount>0) {
+        *dst++='\\';
+        bsCount--;
+      }
+      *dst++='\\';
+      *dst++='"';
+    }
+    else {
+      bsCount=0;
+      *dst++=*p;
+    }
+  }
+  while (bsCount>0) {
+    *dst++='\\';
+    bsCount--;
+  }
+  *dst++='"';
+  *dst='\0';
+  return out;
+}
+#endif
+
+
+
+static int _runOpticalTanTool(const char *tool, const char *mimeType, const char *challenge)
+{
+  if (tool==NULL || *tool=='\0' || mimeType==NULL || challenge==NULL)
+    return -1;
+#ifdef OS_WIN32
+  {
+    char *q0;
+    char *q1;
+    char *q2;
+    const char *argv[4];
+    int rv;
+
+    q0=_quoteWin32Arg(tool);
+    q1=_quoteWin32Arg(mimeType);
+    q2=_quoteWin32Arg(challenge);
+    if (q0==NULL || q1==NULL || q2==NULL) {
+      free(q0);
+      free(q1);
+      free(q2);
+      return -1;
+    }
+    argv[0]=q0;
+    argv[1]=q1;
+    argv[2]=q2;
+    argv[3]=NULL;
+    rv=(int)_spawnvp(_P_WAIT, tool, argv);
+    free(q0);
+    free(q1);
+    free(q2);
+    return rv;
+  }
+#else
+  {
+    pid_t pid;
+    int status=0;
+
+    pid=fork();
+    if (pid<0) {
+      DBG_ERROR(AQBANKING_LOGDOMAIN, "fork() failed for optical TAN tool (%s)", strerror(errno));
+      return -1;
+    }
+    if (pid==0) {
+      char *argv[4];
+
+      argv[0]=strdup(tool);
+      argv[1]=strdup(mimeType);
+      argv[2]=strdup(challenge);
+      argv[3]=NULL;
+      if (argv[0] && argv[1] && argv[2])
+        execvp(argv[0], argv);
+      _exit(127);
+    }
+    while (waitpid(pid, &status, 0)<0) {
+      if (errno!=EINTR) {
+        DBG_ERROR(AQBANKING_LOGDOMAIN, "waitpid() failed for optical TAN tool (%s)", strerror(errno));
+        return -1;
+      }
+    }
+    if (WIFEXITED(status))
+      return WEXITSTATUS(status);
+    return -1;
+  }
+#endif
+}
+
+
+
 int GWENHYWFAR_CB _getPasswordCli(GWEN_GUI *gui,
 				  uint32_t flags,
 				  const char *token,
@@ -409,6 +593,7 @@ int GWENHYWFAR_CB _getPasswordCli(GWEN_GUI *gui,
   assert(xgui);
 
   challenge=NULL;
+  imageFile[0]='\0';
   if ((NULL!=xgui->opticalTanTool) &&
       (0!=(flags & GWEN_GUI_INPUT_FLAGS_TAN)) &&
       (GWEN_Gui_PasswordMethod_OpticalHHD==methodId)) {
@@ -435,34 +620,55 @@ int GWENHYWFAR_CB _getPasswordCli(GWEN_GUI *gui,
       if ((NULL == mimeType) || (NULL == imageData) || (0 == imageSize)) {
         DBG_WARN(AQBANKING_LOGDOMAIN, "no optical challenge found");
       }
+      else if (!_isSafeOpticalMimeType(mimeType)) {
+        DBG_ERROR(AQBANKING_LOGDOMAIN, "Rejected unsafe optical TAN MIME type");
+        mimeType=NULL;
+      }
       else {
+#ifndef OS_WIN32
 	int fd;
-	FILE *fp;
-
-        GWEN_Directory_GetTmpDirectory(imageFile, sizeof(imageFile) - 14);
-#ifdef OS_WIN32
-        strncat(imageFile, "\\image.XXXXXX", 14);
-        mktemp(imageFile);
-        fp=fopen(imageFile, "wb");
-#else
-        strncat(imageFile, "/image.XXXXXX", 14);
-        fd = mkstemp(imageFile);
-	if (0>fd)
-	  fp=NULL;
-	else
-	  fp=fdopen(fd, "wb");
 #endif
-	if (NULL==fp) {
-	  DBG_ERROR(AQBANKING_LOGDOMAIN, "can't open %s", imageFile);
-	}
-	else {
-	  if (imageSize != fwrite(imageData, 1, imageSize, fp)) {
-	    DBG_ERROR(AQBANKING_LOGDOMAIN, "can't write %s", imageFile);
-	  }
-	  else
-	    challenge=imageFile;
-	  fclose(fp);
-	}
+	FILE *fp=NULL;
+
+        if (GWEN_Directory_GetTmpDirectory(imageFile, sizeof(imageFile) - 14)<0) {
+          DBG_ERROR(AQBANKING_LOGDOMAIN, "Could not determine temporary directory");
+        }
+        else if (strlen(imageFile) + 14 >= sizeof(imageFile)) {
+          DBG_ERROR(AQBANKING_LOGDOMAIN, "Temporary directory path too long");
+        }
+        else {
+#ifdef OS_WIN32
+          strncat(imageFile, "\\image.XXXXXX", 14);
+          if (mktemp(imageFile)!=NULL)
+            fp=fopen(imageFile, "wb");
+#else
+          strncat(imageFile, "/image.XXXXXX", 14);
+          fd = mkstemp(imageFile);
+          if (0>fd)
+            fp=NULL;
+          else {
+            fp=fdopen(fd, "wb");
+            if (NULL==fp) {
+              close(fd);
+              remove(imageFile);
+            }
+          }
+#endif
+          if (NULL==fp) {
+            DBG_ERROR(AQBANKING_LOGDOMAIN, "can't open %s", imageFile);
+          }
+          else {
+            if (imageSize != fwrite(imageData, 1, imageSize, fp)) {
+              DBG_ERROR(AQBANKING_LOGDOMAIN, "can't write %s", imageFile);
+              fclose(fp);
+              remove(imageFile);
+            }
+            else {
+              fclose(fp);
+              challenge=imageFile;
+            }
+          }
+        }
       }
       break;
 
@@ -473,21 +679,14 @@ int GWENHYWFAR_CB _getPasswordCli(GWEN_GUI *gui,
     }
 
     if ((NULL!=mimeType) && (NULL!=challenge)) {
-      size_t size;
-      char  *cmd;
-
-      size=strlen(xgui->opticalTanTool)+strlen(mimeType)+strlen(challenge)+7;
-      cmd=malloc(size);
-      if (NULL==cmd) {
-	DBG_ERROR(AQBANKING_LOGDOMAIN, "malloc (%u) failed", (unsigned int) size);
+      if (!_isSafeOpticalMimeType(mimeType)) {
+        DBG_ERROR(AQBANKING_LOGDOMAIN, "Rejected unsafe optical TAN MIME type");
       }
       else {
-	snprintf(cmd, size, "%s \"%s\" \"%s\"", xgui->opticalTanTool, mimeType, challenge);
-        ret=system(cmd);
+        ret=_runOpticalTanTool(xgui->opticalTanTool, mimeType, challenge);
         if (0!=ret) {
-	  DBG_ERROR(AQBANKING_LOGDOMAIN, "system (%s) returned %d", cmd, ret);
-	}
-	free(cmd);
+          DBG_ERROR(AQBANKING_LOGDOMAIN, "optical TAN tool (%s) returned %d", xgui->opticalTanTool, ret);
+        }
       }
     }
   }
