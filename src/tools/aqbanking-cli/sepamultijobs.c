@@ -90,6 +90,7 @@ int sepaMultiJobs(AB_BANKING *ab, GWEN_DB_NODE *dbArgs, int argc, char **argv,
     forcedAccount=pickAccountSpecForArgs(accountSpecList, db);
     if (forcedAccount==NULL) {
       DBG_ERROR(0, "Invalid account specification.");
+      AB_AccountSpec_List_free(accountSpecList);
       AB_Banking_Fini(ab);
       return 4;
     }
@@ -103,6 +104,7 @@ int sepaMultiJobs(AB_BANKING *ab, GWEN_DB_NODE *dbArgs, int argc, char **argv,
   if (rv<0) {
     DBG_ERROR(0, "Error reading file: %d", rv);
     AB_ImExporterContext_free(ctx);
+    AB_AccountSpec_List_free(accountSpecList);
     AB_Banking_Fini(ab);
     return 4;
   }
@@ -126,6 +128,7 @@ int sepaMultiJobs(AB_BANKING *ab, GWEN_DB_NODE *dbArgs, int argc, char **argv,
     DBG_INFO(0, "Error (%d)", rv);
     writeJobsAsContextFile(jobList, ctxFile);
     AB_Transaction_List2_freeAll(jobList);
+    AB_AccountSpec_List_free(accountSpecList);
     AB_Banking_Fini(ab);
     return 3;
   }
@@ -144,6 +147,7 @@ int sepaMultiJobs(AB_BANKING *ab, GWEN_DB_NODE *dbArgs, int argc, char **argv,
     }
   }
   AB_Transaction_List2_freeAll(jobList);
+  AB_AccountSpec_List_free(accountSpecList);
 
   /* that's it */
   rv=AB_Banking_Fini(ab);
@@ -372,6 +376,11 @@ int _createJobsFromContext(AB_IMEXPORTER_CONTEXT *ctx,
         DBG_ERROR(0, "Could not determine account for job in line %d", transactionLine);
         reallyExecute=0;
         AB_Transaction_SetStatus(job, AB_Transaction_StatusError);
+        AB_Transaction_SetCommand(job, cmd);
+        AB_Transaction_List2_PushBack(jobList, job);
+        transactionLine++;
+        t=AB_Transaction_List_Next(t);
+        continue;
       }
 
       /* fill missing fields in transaction from account spec */

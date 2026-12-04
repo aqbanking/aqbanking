@@ -175,6 +175,10 @@ int AH_Job_GetKeys_Process(AH_JOB *j, AB_IMEXPORTER_CONTEXT *ctx)
           p++;
           bs--;
         }
+        if (bs==0) {
+          DBG_ERROR(AQHBCI_LOGDOMAIN, "Zero modulus in bank key response");
+          return GWEN_ERROR_BAD_DATA;
+        }
 
         /* calculate key size in bytes */
         if (bs<=96)
@@ -204,6 +208,7 @@ int AH_Job_GetKeys_Process(AH_JOB *j, AB_IMEXPORTER_CONTEXT *ctx)
           GWEN_CRYPT_TOKEN_KEYFLAGS_HASKEYNUMBER;
         if (strcasecmp(s, "V")==0) {
           flags|=GWEN_CRYPT_TOKEN_KEYFLAGS_CANENCIPHER;
+          GWEN_Crypt_Token_KeyInfo_free(jd->cryptKeyInfo);
           jd->cryptKeyInfo=ki;
           s=GWEN_DB_GetCharValue(dbKeyResponse, "keyname/userId", 0, NULL);
           free(jd->peerId);
@@ -214,10 +219,12 @@ int AH_Job_GetKeys_Process(AH_JOB *j, AB_IMEXPORTER_CONTEXT *ctx)
         }
         else if (strcasecmp(s, "S")==0) {
           flags|=GWEN_CRYPT_TOKEN_KEYFLAGS_CANVERIFY;
+          GWEN_Crypt_Token_KeyInfo_free(jd->signKeyInfo);
           jd->signKeyInfo=ki;
         }
         else {
           flags|=GWEN_CRYPT_TOKEN_KEYFLAGS_CANVERIFY;
+          GWEN_Crypt_Token_KeyInfo_free(jd->authKeyInfo);
           jd->authKeyInfo=ki;
         }
         GWEN_Crypt_Token_KeyInfo_SetFlags(ki, flags);

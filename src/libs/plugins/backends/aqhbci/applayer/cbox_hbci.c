@@ -56,6 +56,7 @@ int AH_OutboxCBox_OpenDialog_Hbci(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, uint32_t
         rv=AH_OutboxCBox_SelectItanMode(cbox, dlg);
         if (rv) {
           DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+          AH_Job_free(jDlgOpen);
           return rv;
         }
       }

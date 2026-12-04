@@ -745,15 +745,16 @@ int AH_ImExporterQIF_Import(AB_IMEXPORTER *ie,
       return err;
     }
     p=GWEN_Buffer_GetStart(buf);
-    while (isspace(*p))
+    while (isspace((unsigned char)*p))
       p++;
 
     if (*p=='!') {
       p++;
-      if (strlen(p)>=(int)sizeof(lastSectionName)) {
+      if (strlen(p)>=sizeof(lastSectionName)) {
         DBG_ERROR(AQBANKING_LOGDOMAIN,
-                  "Buffer too small. Internal error, should not occurr.");
-        abort();
+                  "QIF section name too long (%lu bytes)", (unsigned long)strlen(p));
+        GWEN_Buffer_free(buf);
+        return GWEN_ERROR_BAD_DATA;
       }
       strcpy(lastSectionName, p);
       GWEN_Buffer_Reset(buf);
@@ -769,11 +770,16 @@ int AH_ImExporterQIF_Import(AB_IMEXPORTER *ie,
         lastSectionName[0]=0;
         rv=0; /* ignore this section */
       }
+      if (rv<0) {
+        GWEN_Buffer_free(buf);
+        return rv;
+      }
     }
 
     GWEN_Buffer_Reset(buf);
   } /* while */
 
+  GWEN_Buffer_free(buf);
   return 0;
 }
 

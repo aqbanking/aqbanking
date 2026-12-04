@@ -402,12 +402,9 @@ void _adjustSystemTanStatus(AH_JOBQUEUE *jq, uint32_t guiid)
       int rv;
 
       if (AH_Job_GetFlags(j) & AH_JOB_FLAGS_TANUSED) {
-        char tbuf[256];
-
-        DBG_INFO(AQHBCI_LOGDOMAIN, "TAN \"%s\" used", tan);
-        snprintf(tbuf, sizeof(tbuf)-1, I18N("TAN \"%s\" has been used, please strike it out."), tan);
-        tbuf[sizeof(tbuf)-1]=0;
-        GWEN_Gui_ProgressLog(guiid, GWEN_LoggerLevel_Notice, tbuf);
+        DBG_INFO(AQHBCI_LOGDOMAIN, "TAN used");
+        GWEN_Gui_ProgressLog(guiid, GWEN_LoggerLevel_Notice,
+                             I18N("TAN has been used, please strike it out."));
         rv=AH_User_SetTanStatus(user, NULL, tan, GWEN_Gui_PasswordStatus_Used);
       }
       else {
@@ -738,7 +735,7 @@ void _dispatchResponsesToJobQueue(AH_JOBQUEUE *jq, GWEN_DB_NODE *dbResponses, in
                 "No segment reference number, adding response \"%s\" to all jobs",
                 groupName);
       if (strcasecmp(groupName, "SegResult")==0)
-        _handleSegmentResultForAllJobs(jq, dbData);
+        _handleSegmentResultForAllJobs(jq, dbDataSegment);
 
       else if (strcasecmp(groupName, "MsgResult")==0)
         _addResponseToAllJobs(jq, dbPreparedJobResponse);

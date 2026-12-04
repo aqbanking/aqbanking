@@ -436,7 +436,7 @@ int _readDocument(GWEN_FAST_BUFFER *fb, AHB_SWIFT_TAG_LIST *tl, unsigned int max
       }
       if (swhead[2]!=':') {
         DBG_ERROR(AQBANKING_LOGDOMAIN, "Not a SWIFT block");
-        GWEN_Text_DumpString(swhead, 4, 2);
+        GWEN_Text_DumpString(swhead, bsize, 2);
         return GWEN_ERROR_BAD_DATA;
       }
 
@@ -813,7 +813,10 @@ GWEN_DATE *AHB_SWIFT_ReadDateYYMMDD(const char **pCurrentChar, unsigned int *pBy
   p=*pCurrentChar;
   bleft=*pBytesLeft;
 
-  if (bleft<6) {
+  if (bleft<6 ||
+      !isdigit((unsigned char)p[0]) || !isdigit((unsigned char)p[1]) ||
+      !isdigit((unsigned char)p[2]) || !isdigit((unsigned char)p[3]) ||
+      !isdigit((unsigned char)p[4]) || !isdigit((unsigned char)p[5])) {
     DBG_INFO(AQBANKING_LOGDOMAIN, "No date (%s)", p);
     return NULL;
   }
@@ -852,13 +855,15 @@ GWEN_DATE *AHB_SWIFT_ReadDateMMDDWithReference(const char **pCurrentChar, unsign
   p=*pCurrentChar;
   bleft=*pBytesLeft;
 
-  if (*p && isdigit(*p)) {
+  if (*p && isdigit((unsigned char)*p)) {
     int refYear, refMonth;
 
     refYear=GWEN_Date_GetYear(refDate);
     refMonth=GWEN_Date_GetMonth(refDate);
 
-    if (bleft<4) {
+    if (bleft<4 ||
+        !isdigit((unsigned char)p[0]) || !isdigit((unsigned char)p[1]) ||
+        !isdigit((unsigned char)p[2]) || !isdigit((unsigned char)p[3])) {
       DBG_INFO(AQBANKING_LOGDOMAIN, "Bad date (%s)", p);
       return NULL;
     }
