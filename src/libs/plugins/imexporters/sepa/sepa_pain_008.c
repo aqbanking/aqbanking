@@ -143,13 +143,13 @@ int AH_ImExporterSEPA_Export_Pain_008(AB_IMEXPORTER *ie,
     }
 
     /* create "CdtrAcct" */
-    GWEN_XMLNode_SetCharValueByPath(n, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES, "CdtrAcct/Id/IBAN", pmtinf->localIban);
+    AH_ImExporterSEPA_XmlSetCharValueByPathEscaped(n, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES, "CdtrAcct/Id/IBAN", pmtinf->localIban);
 
     /* create "CdtrAgt" */
     {
       const char *bic = pmtinf->localBic;
       if (bic && *bic)
-        GWEN_XMLNode_SetCharValueByPath(n, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES, "CdtrAgt/FinInstnId/BIC", bic);
+        AH_ImExporterSEPA_XmlSetCharValueByPathEscaped(n, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES, "CdtrAgt/FinInstnId/BIC", bic);
       else {
         if (doctype[1] >= 3) { /* BIC not required since 008.003.02, but must be written as "Othr/Id/NOTPROVIDED" */
           GWEN_XMLNode_SetCharValueByPath(n, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES,
@@ -157,6 +157,7 @@ int AH_ImExporterSEPA_Export_Pain_008(AB_IMEXPORTER *ie,
         }
         else { /* For PAIN before 008.003.02, BIC is always required */
           DBG_ERROR(AQBANKING_LOGDOMAIN, "No local BIC, but is required");
+          AH_ImExporter_Sepa_PmtInf_List_free(pl);
           return GWEN_ERROR_BAD_DATA;
         }
       }
@@ -166,9 +167,9 @@ int AH_ImExporterSEPA_Export_Pain_008(AB_IMEXPORTER *ie,
 
     /* create "CdtrSchmeId" */
     if (!is_8_1_1) { /* Otherwise set on DrctDbtTx level */
-      GWEN_XMLNode_SetCharValueByPath(n, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES,
-                                      "CdtrSchmeId/Id/PrvtId/Othr/Id",
-                                      pmtinf->creditorSchemeId);
+      AH_ImExporterSEPA_XmlSetCharValueByPathEscaped(n, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES,
+                                                     "CdtrSchmeId/Id/PrvtId/Othr/Id",
+                                                     pmtinf->creditorSchemeId);
       GWEN_XMLNode_SetCharValueByPath(n, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES,
                                       "CdtrSchmeId/Id/PrvtId/Othr/SchmeNm/Prtry", "SEPA");
     }
@@ -194,7 +195,7 @@ int AH_ImExporterSEPA_Export_Pain_008(AB_IMEXPORTER *ie,
           s=AB_Transaction_GetCustomerReference(t);
         if (!(s && *s))
           s="NOTPROVIDED";
-        GWEN_XMLNode_SetCharValueByPath(nn, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES, "PmtId/EndToEndId", s);
+        AH_ImExporterSEPA_XmlSetCharValueByPathEscaped(nn, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES, "PmtId/EndToEndId", s);
 
         tv=AB_Transaction_GetValue(t);
         if (tv==NULL) {
@@ -216,7 +217,7 @@ int AH_ImExporterSEPA_Export_Pain_008(AB_IMEXPORTER *ie,
           s=AB_Value_GetCurrency(tv);
           if (!s)
             s="EUR";
-          GWEN_XMLNode_SetProperty(nnn, "Ccy", s);
+          AH_ImExporterSEPA_XmlSetPropertyEscaped(nnn, "Ccy", s);
 
           nnnn=GWEN_XMLNode_new(GWEN_XMLNodeTypeData, GWEN_Buffer_GetStart(tbuf));
           GWEN_XMLNode_AddChild(nnn, nnnn);
@@ -295,11 +296,11 @@ int AH_ImExporterSEPA_Export_Pain_008(AB_IMEXPORTER *ie,
                   AH_ImExporterSEPA_XmlSetCharValueEscaped(n5, "Nm", origCreditorName);
 
                 if (origCredSchemId && *origCredSchemId) {
-                  GWEN_XMLNode_SetCharValueByPath(n5, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES,
-                                                  !is_8_1_1
-                                                  ? "Id/PrvtId/Othr/Id"
-                                                  : "Id/PrvtId/OthrId/Id",
-                                                  origCredSchemId);
+                  AH_ImExporterSEPA_XmlSetCharValueByPathEscaped(n5, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES,
+                                                                 !is_8_1_1
+                                                                 ? "Id/PrvtId/Othr/Id"
+                                                                 : "Id/PrvtId/OthrId/Id",
+                                                                 origCredSchemId);
                   GWEN_XMLNode_SetCharValueByPath(n5, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES,
                                                   !is_8_1_1
                                                   ? "Id/PrvtId/Othr/SchmeNm/Prtry"
@@ -315,9 +316,9 @@ int AH_ImExporterSEPA_Export_Pain_008(AB_IMEXPORTER *ie,
 
           /* create "CdtrSchmeId" */
           if (is_8_1_1) { /* Otherwise set on PmtInf level */
-            GWEN_XMLNode_SetCharValueByPath(nnn, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES,
-                                            "CdtrSchmeId/Id/PrvtId/OthrId/Id",
-                                            pmtinf->creditorSchemeId);
+            AH_ImExporterSEPA_XmlSetCharValueByPathEscaped(nnn, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES,
+                                                           "CdtrSchmeId/Id/PrvtId/OthrId/Id",
+                                                           pmtinf->creditorSchemeId);
             GWEN_XMLNode_SetCharValueByPath(nnn, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES,
                                             "CdtrSchmeId/Id/PrvtId/OthrId/IdTp", "SEPA");
           }
@@ -326,8 +327,8 @@ int AH_ImExporterSEPA_Export_Pain_008(AB_IMEXPORTER *ie,
         /* create "DbtrAgt" */
         s=AB_Transaction_GetRemoteBic(t);
         if (s && *s)
-          GWEN_XMLNode_SetCharValueByPath(nn, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES,
-                                          "DbtrAgt/FinInstnId/BIC", s);
+          AH_ImExporterSEPA_XmlSetCharValueByPathEscaped(nn, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES,
+                                                         "DbtrAgt/FinInstnId/BIC", s);
         else {
           if (doctype[1] >= 3) { /* BIC not required since 008.003.02, but must be written as "Othr/Id/NOTPROVIDED" */
             GWEN_XMLNode_SetCharValueByPath(nn, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES,
@@ -382,7 +383,7 @@ int AH_ImExporterSEPA_Export_Pain_008(AB_IMEXPORTER *ie,
         /* add "Ultimate Debitor Name", if given */
         s=AB_Transaction_GetMandateDebitorName(t);
         if (s && *s)
-          GWEN_XMLNode_SetCharValueByPath(nn, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES, "UltmtDbtr/Nm", s);
+          AH_ImExporterSEPA_XmlSetCharValueByPathEscaped(nn, GWEN_XML_PATH_FLAGS_OVERWRITE_VALUES, "UltmtDbtr/Nm", s);
 
         /* create "RmtInf" */
         nnn=GWEN_XMLNode_new(GWEN_XMLNodeTypeTag, "RmtInf");

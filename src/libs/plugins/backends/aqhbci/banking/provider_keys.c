@@ -136,11 +136,16 @@ int AH_Provider_CreateKeys(AB_PROVIDER *pro, AB_USER *u, int nounmount)
                             GWEN_LoggerLevel_Notice,
                             I18N("Server key has a modulus size of %d bytes"), modLen);
       if (modPtr && modLen) {
+        if (modLen>512) {
+          DBG_ERROR(AQHBCI_LOGDOMAIN, "Server RSA modulus length too large (%u bytes)", modLen);
+          GWEN_Crypt_CryptAlgo_free(algo);
+          return AB_ERROR_SECURITY;
+        }
         /* The specs require us to use a key no longer than that of the server,
          * so for our key we use the largest multiple of 8 smaller or equal to
          * the length of the server key in order to keep everyone happy.
          */
-        maxServerKeySizeInBits=modLen*8;
+        maxServerKeySizeInBits=(int)(modLen*8);
         while (modLen && *modPtr==0) {
           maxServerKeySizeInBits-=8;
           modLen--;
@@ -193,9 +198,15 @@ int AH_Provider_CreateKeys(AB_PROVIDER *pro, AB_USER *u, int nounmount)
       break;
     case 10:
       if (maxServerKeySizeInBits) {
-        int n=maxServerKeySizeInBits/8;
+        int n;
 
-        assert(maxServerKeySizeInBits%8==0);
+        if (maxServerKeySizeInBits<2048 || maxServerKeySizeInBits>4096 || (maxServerKeySizeInBits%8)!=0) {
+          DBG_ERROR(AQHBCI_LOGDOMAIN, "Refusing unsafe RDH10 key size derived from server key (%d bits)",
+                    maxServerKeySizeInBits);
+          GWEN_Crypt_CryptAlgo_free(algo);
+          return AB_ERROR_SECURITY;
+        }
+        n=maxServerKeySizeInBits/8;
         GWEN_Crypt_CryptAlgo_SetChunkSize(algo, n);
         GWEN_Crypt_CryptAlgo_SetKeySizeInBits(algo, maxServerKeySizeInBits);
         DBG_NOTICE(AQHBCI_LOGDOMAIN, "Creating keys of size: %d bytes, %d bits", n, maxServerKeySizeInBits);
@@ -207,6 +218,7 @@ int AH_Provider_CreateKeys(AB_PROVIDER *pro, AB_USER *u, int nounmount)
       break;
     default:
       DBG_ERROR(AQHBCI_LOGDOMAIN, "RDH %d not supported", AH_User_GetRdhType(u));
+      GWEN_Crypt_CryptAlgo_free(algo);
       return GWEN_ERROR_INVALID;
     }
   }
@@ -226,6 +238,7 @@ int AH_Provider_CreateKeys(AB_PROVIDER *pro, AB_USER *u, int nounmount)
       break;
     default:
       DBG_ERROR(AQHBCI_LOGDOMAIN, "RAH %d not supported", AH_User_GetRdhType(u));
+      GWEN_Crypt_CryptAlgo_free(algo);
       return GWEN_ERROR_INVALID;
     }
   }

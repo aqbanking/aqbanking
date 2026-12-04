@@ -37,15 +37,18 @@ static int _readLogFile(const char *fname, GWEN_DB_NODE *db)
   rv=GWEN_SyncIo_Connect(sio);
   if (rv<0) {
     DBG_ERROR(AQHBCI_LOGDOMAIN, "Error opening file [%s] (%d)", fname, rv);
+    GWEN_SyncIo_free(sio);
     return rv;
   }
 
   /* create fast buffer around io layer */
   fb=GWEN_FastBuffer_new(1024, sio);
+  tbuf=GWEN_Buffer_new(0, 2048, 0, 1);
 
   for (;;) {
     GWEN_DB_NODE *dbMsg;
     GWEN_DB_NODE *dbHeader;
+    int rawSize;
     unsigned int size;
 
     DBG_INFO(AQHBCI_LOGDOMAIN, "Reading message %d", msgNum);
@@ -58,10 +61,11 @@ static int _readLogFile(const char *fname, GWEN_DB_NODE *db)
                                   GWEN_DB_FLAGS_HTTP |
                                   GWEN_DB_FLAGS_UNTIL_EMPTY_LINE);
     if (rv<0) {
+      GWEN_DB_Group_free(dbMsg);
       if (rv==GWEN_ERROR_EOF)
         break;
       else {
-        GWEN_DB_Group_free(dbMsg);
+        GWEN_Buffer_free(tbuf);
         GWEN_FastBuffer_free(fb);
         GWEN_SyncIo_Disconnect(sio);
         GWEN_SyncIo_free(sio);
@@ -72,8 +76,18 @@ static int _readLogFile(const char *fname, GWEN_DB_NODE *db)
     }
 
     /* read body */
-    size=GWEN_DB_GetIntValue(dbHeader, "size", 0, 0);
-    tbuf=GWEN_Buffer_new(0, 2048, 0, 1);
+    rawSize=GWEN_DB_GetIntValue(dbHeader, "size", 0, 0);
+    if (rawSize<0 || rawSize>(64*1024*1024)) {
+      DBG_ERROR(AQHBCI_LOGDOMAIN, "Invalid message body size %d in [%s]", rawSize, fname);
+      GWEN_DB_Group_free(dbMsg);
+      GWEN_Buffer_free(tbuf);
+      GWEN_FastBuffer_free(fb);
+      GWEN_SyncIo_Disconnect(sio);
+      GWEN_SyncIo_free(sio);
+      return GWEN_ERROR_BAD_DATA;
+    }
+    size=(unsigned int)rawSize;
+    GWEN_Buffer_Reset(tbuf);
     while (size) {
       unsigned int lsize;
       uint8_t buffer[1024];
@@ -85,6 +99,7 @@ static int _readLogFile(const char *fname, GWEN_DB_NODE *db)
       GWEN_FASTBUFFER_READFORCED(fb, rv, buffer, lsize);
       if (rv<0) {
         GWEN_DB_Group_free(dbMsg);
+        GWEN_Buffer_free(tbuf);
         GWEN_FastBuffer_free(fb);
         GWEN_SyncIo_Disconnect(sio);
         GWEN_SyncIo_free(sio);
@@ -93,7 +108,7 @@ static int _readLogFile(const char *fname, GWEN_DB_NODE *db)
       }
       GWEN_Buffer_AppendBytes(tbuf, (const char *)buffer, lsize);
       size-=lsize;
-    } // while
+    } /* while */
 
     GWEN_DB_SetBinValue(dbMsg, GWEN_DB_FLAGS_OVERWRITE_VARS, "body",
                         GWEN_Buffer_GetStart(tbuf),

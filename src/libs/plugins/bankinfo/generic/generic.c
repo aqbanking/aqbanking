@@ -156,7 +156,10 @@ AB_BANKINFO *AB_BankInfoPluginGENERIC__ReadBankInfo(AB_BANKINFO_PLUGIN *bip,
   assert(bde);
 
   /* get position */
-  assert(strlen(num)==8);
+  if (!num || strlen(num)!=8) {
+    DBG_ERROR(AQBANKING_LOGDOMAIN, "Invalid index length");
+    return 0;
+  }
   if (1!=sscanf(num, "%08x", &pos)) {
     DBG_ERROR(AQBANKING_LOGDOMAIN, "Invalid index");
     return 0;
@@ -187,6 +190,7 @@ AB_BANKINFO *AB_BankInfoPluginGENERIC__ReadBankInfo(AB_BANKINFO_PLUGIN *bip,
               strerror(errno));
     GWEN_SyncIo_Disconnect(sio);
     GWEN_SyncIo_free(sio);
+    GWEN_Buffer_free(pbuf);
     return NULL;
   }
 
@@ -206,7 +210,6 @@ AB_BANKINFO *AB_BankInfoPluginGENERIC__ReadBankInfo(AB_BANKINFO_PLUGIN *bip,
   }
 
   bi=AB_BankInfo_fromDb(dbT);
-  assert(bi);
   GWEN_DB_Group_free(dbT);
   GWEN_Buffer_free(pbuf);
 
@@ -260,12 +263,13 @@ AB_BANKINFO *AB_BankInfoPluginGENERIC__SearchbyCode(AB_BANKINFO_PLUGIN *bip,
       unsigned int i;
 
       i=strlen(lbuf);
-      if (lbuf[i-1]==10)
-        lbuf[i-1]=0;
+      while (i>0 && (lbuf[i-1]=='\n' || lbuf[i-1]=='\r'))
+        lbuf[--i]=0;
       blz=(char *)p;
       while (*p && *p!='\t')
         p++;
-      assert(*p=='\t');
+      if (*p!='\t')
+        continue;
       *p=0;
       p++;
       num=(char *)p;
@@ -325,16 +329,16 @@ int AB_BankInfoPluginGENERIC__AddById(AB_BANKINFO_PLUGIN *bip,
       unsigned int i;
 
       i=strlen(lbuf);
-      if (lbuf[i-1]==10)
-        lbuf[i-1]=0;
+      while (i>0 && (lbuf[i-1]=='\n' || lbuf[i-1]=='\r'))
+        lbuf[--i]=0;
       blz=(char *)p;
       while (*p && *p!='\t')
         p++;
-      assert(*p=='\t');
+      if (*p!='\t')
+        continue;
       *p=0;
       p++;
       num=(char *)p;
-      i=strlen(lbuf);
       if (GWEN_Text_ComparePattern(blz, bankId, 0)!=-1) {
         AB_BANKINFO *bi;
 
@@ -346,6 +350,7 @@ int AB_BankInfoPluginGENERIC__AddById(AB_BANKINFO_PLUGIN *bip,
       }
     }
   } /* while ! feof */
+  GWEN_Buffer_free(pbuf);
   fclose(f);
   if (!count) {
     DBG_INFO(AQBANKING_LOGDOMAIN, "Bank %s not found", bankId);
@@ -394,12 +399,13 @@ int AB_BankInfoPluginGENERIC__AddByBic(AB_BANKINFO_PLUGIN *bip,
       unsigned int i;
 
       i=strlen(lbuf);
-      if (lbuf[i-1]==10)
-        lbuf[i-1]=0;
+      while (i>0 && (lbuf[i-1]=='\n' || lbuf[i-1]=='\r'))
+        lbuf[--i]=0;
       key=(char *)p;
       while (*p && *p!='\t')
         p++;
-      assert(*p=='\t');
+      if (*p!='\t')
+        continue;
       *p=0;
       p++;
       num=(char *)p;
@@ -414,6 +420,7 @@ int AB_BankInfoPluginGENERIC__AddByBic(AB_BANKINFO_PLUGIN *bip,
       }
     }
   } /* while ! feof */
+  GWEN_Buffer_free(pbuf);
   fclose(f);
   if (!count) {
     DBG_INFO(AQBANKING_LOGDOMAIN, "Bank %s not found", bic);
@@ -470,18 +477,20 @@ int AB_BankInfoPluginGENERIC__AddByNameAndLoc(AB_BANKINFO_PLUGIN *bip,
       unsigned int i;
 
       i=strlen(lbuf);
-      if (lbuf[i-1]==10)
-        lbuf[i-1]=0;
+      while (i>0 && (lbuf[i-1]=='\n' || lbuf[i-1]=='\r'))
+        lbuf[--i]=0;
       key1=(char *)p;
       while (*p && *p!='\t')
         p++;
-      assert(*p=='\t');
+      if (*p!='\t')
+        continue;
       *p=0;
       p++;
       key2=/* GCC4 pointer-signedness fix: */ (char *) p;
       while (*p && *p!='\t')
         p++;
-      assert(*p=='\t');
+      if (*p!='\t')
+        continue;
       *p=0;
       p++;
       num=(char *)p;
@@ -497,6 +506,7 @@ int AB_BankInfoPluginGENERIC__AddByNameAndLoc(AB_BANKINFO_PLUGIN *bip,
       }
     }
   } /* while ! feof */
+  GWEN_Buffer_free(pbuf);
   fclose(f);
   if (!count) {
     DBG_INFO(AQBANKING_LOGDOMAIN, "Bank %s/%s not found", name, loc);
