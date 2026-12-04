@@ -436,7 +436,14 @@ int AH_HBCI_SaveMessage(AH_HBCI *hbci,
 
   /* create path */
   nbuf=GWEN_Buffer_new(0, 64, 0, 1);
-  AH_HBCI_AddCustomerPath(hbci, u, nbuf);
+  if (nbuf==NULL)
+    return GWEN_ERROR_MEMORY_FULL;
+  rv=AH_HBCI_AddCustomerPath(hbci, u, nbuf);
+  if (rv<0) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Could not create customer path (%d)", rv);
+    GWEN_Buffer_free(nbuf);
+    return rv;
+  }
 
   GWEN_Buffer_AppendString(nbuf, AH_PATH_SEP "messages"
                            AH_PATH_SEP "in" AH_PATH_SEP);
@@ -456,6 +463,23 @@ int AH_HBCI_SaveMessage(AH_HBCI *hbci,
 
 
 
+static int _isSafePathSegment(const char *s)
+{
+  const unsigned char *p;
+
+  if (!s || !*s)
+    return 0;
+  if (strcmp(s, ".")==0 || strcmp(s, "..")==0)
+    return 0;
+  for (p=(const unsigned char *)s; *p; p++) {
+    if (*p=='/' || *p=='\\' || *p==':' || *p<0x20 || *p==0x7f)
+      return 0;
+  }
+  return 1;
+}
+
+
+
 int AH_HBCI_AddBankPath(const AH_HBCI *hbci,
                         const AB_USER *u,
                         GWEN_BUFFER *nbuf)
@@ -463,18 +487,21 @@ int AH_HBCI_AddBankPath(const AH_HBCI *hbci,
   const char *country;
   const char *bankId;
 
-  assert(hbci);
-  assert(nbuf);
+  if (!hbci || !u || !nbuf)
+    return GWEN_ERROR_INVALID;
   country=AB_User_GetCountry(u);
   if (!country)
     country="de";
   bankId=AB_User_GetBankCode(u);
-  assert(bankId);
+  if (!_isSafePathSegment(country) || !_isSafePathSegment(bankId)) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Refusing unsafe country or bank code in bank path");
+    return GWEN_ERROR_INVALID;
+  }
 
   AB_Provider_GetUserDataDir(hbci->provider, nbuf);
   GWEN_Buffer_AppendString(nbuf, AH_PATH_SEP "banks" AH_PATH_SEP);
   while (*country)
-    GWEN_Buffer_AppendByte(nbuf, tolower(*(country++)));
+    GWEN_Buffer_AppendByte(nbuf, tolower((unsigned char)*(country++)));
   GWEN_Buffer_AppendString(nbuf, AH_PATH_SEP);
   GWEN_Buffer_AppendString(nbuf, bankId);
   return 0;
@@ -488,12 +515,16 @@ int AH_HBCI_AddUserPath(const AH_HBCI *hbci,
 {
   const char *userId;
 
-  assert(hbci);
-  assert(u);
+  if (!hbci || !u || !nbuf)
+    return GWEN_ERROR_INVALID;
+  userId=AB_User_GetUserId(u);
+  if (!_isSafePathSegment(userId)) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Refusing unsafe user id in user path");
+    return GWEN_ERROR_INVALID;
+  }
   if (AH_HBCI_AddBankPath(hbci, u, nbuf))
     return -1;
 
-  userId=AB_User_GetUserId(u);
   GWEN_Buffer_AppendString(nbuf, AH_PATH_SEP "users" AH_PATH_SEP);
 
   /* escape and append user name */
@@ -514,14 +545,18 @@ int AH_HBCI_AddCustomerPath(const AH_HBCI *hbci,
 {
   const char *customerId;
 
-  assert(hbci);
-  assert(u);
+  if (!hbci || !u || !nbuf)
+    return GWEN_ERROR_INVALID;
+  customerId=AB_User_GetCustomerId(u);
+  if (!_isSafePathSegment(customerId)) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Refusing unsafe customer id in customer path");
+    return GWEN_ERROR_INVALID;
+  }
   if (AH_HBCI_AddUserPath(hbci, u, nbuf))
     return -1;
   GWEN_Buffer_AppendString(nbuf, AH_PATH_SEP);
 
   /* escape and append customer name */
-  customerId=AB_User_GetCustomerId(u);
   if (GWEN_Path_Convert(customerId,
                         nbuf,
                         GWEN_PATH_FLAGS_ESCAPE |
@@ -541,7 +576,29 @@ int AH_HBCI_AddObjectPath(const AH_HBCI *hbci,
                           const char *customerId,
                           GWEN_BUFFER *nbuf)
 {
-  assert(hbci);
+  if (!hbci || !nbuf)
+    return GWEN_ERROR_INVALID;
+
+  if (country && !_isSafePathSegment(country)) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Refusing unsafe country in object path");
+    return GWEN_ERROR_INVALID;
+  }
+  if (bankId && !_isSafePathSegment(bankId)) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Refusing unsafe bank id in object path");
+    return GWEN_ERROR_INVALID;
+  }
+  if (accountId && !_isSafePathSegment(accountId)) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Refusing unsafe account id in object path");
+    return GWEN_ERROR_INVALID;
+  }
+  if (!accountId && userId && !_isSafePathSegment(userId)) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Refusing unsafe user id in object path");
+    return GWEN_ERROR_INVALID;
+  }
+  if (!accountId && userId && customerId && !_isSafePathSegment(customerId)) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Refusing unsafe customer id in object path");
+    return GWEN_ERROR_INVALID;
+  }
 
   AB_Provider_GetUserDataDir(hbci->provider, nbuf);
   GWEN_Buffer_AppendString(nbuf, AH_PATH_SEP "banks" AH_PATH_SEP);
@@ -596,7 +653,7 @@ int AH_HBCI_CheckStringSanity(const char *s)
 {
   assert(s);
   while (*s) {
-    if (iscntrl(*s) || isspace(*s)) {
+    if (iscntrl((unsigned char)*s) || isspace((unsigned char)*s)) {
       return -1;
     }
     s++;

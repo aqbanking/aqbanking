@@ -258,15 +258,41 @@ AB_DOCUMENT *_createDocFromResponseDb(AH_JOB *j, GWEN_DB_NODE *dbResponse, int r
 
 
 
+static int _isSafeDocNamePart(const char *s)
+{
+  const unsigned char *p;
+
+  if (s==NULL || *s=='\0')
+    return 0;
+  if (strcmp(s, ".")==0 || strcmp(s, "..")==0)
+    return 0;
+  for (p=(const unsigned char *)s; *p; p++) {
+    if (*p<0x20 || *p==0x7f || *p=='/' || *p=='\\' || *p==':')
+      return 0;
+    if (p[0]=='.' && p[1]=='.')
+      return 0;
+  }
+  return 1;
+}
+
+
+
 int _writeDocToDataDirAndStorePath(AH_JOB *j, AB_DOCUMENT *doc, const char *fileNameExt)
 {
   AH_HBCI *hbci;
   AB_USER *user;
   GWEN_BUFFER *pathBuffer;
+  const char *docId;
   int rv;
 
   hbci=AH_Job_GetHbci(j);
   user=AH_Job_GetUser(j);
+  docId=AB_Document_GetId(doc);
+
+  if (!_isSafeDocNamePart(docId) || !_isSafeDocNamePart(fileNameExt)) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Rejected unsafe document id or extension while storing document");
+    return GWEN_ERROR_BAD_DATA;
+  }
 
   /* pathname: customer data dir / docs / docId.ext */
   pathBuffer=GWEN_Buffer_new(0, 256, 0, 1);
@@ -287,7 +313,7 @@ int _writeDocToDataDirAndStorePath(AH_JOB *j, AB_DOCUMENT *doc, const char *file
 
   /* add file name to full path */
   GWEN_Buffer_AppendString(pathBuffer, GWEN_DIR_SEPARATOR_S);
-  GWEN_Buffer_AppendString(pathBuffer, AB_Document_GetId(doc));
+  GWEN_Buffer_AppendString(pathBuffer, docId);
   GWEN_Buffer_AppendString(pathBuffer, ".");
   GWEN_Buffer_AppendString(pathBuffer, fileNameExt);
 

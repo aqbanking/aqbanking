@@ -117,6 +117,7 @@ void AH_Msg__Dump(const AH_MSG *hmsg,
 
 
 GWEN_BUFFER *AH_Msg_GetOrigBuffer(AH_MSG *hmsg);
+int AH_Msg_WriteRedactedLogData(const char *data, unsigned int dataLen, int recurseHnvsd, GWEN_SYNCIO *sio);
 void AH_Msg_LogMessage(AH_MSG *msg,
                        GWEN_BUFFER *buf,
                        int rec,

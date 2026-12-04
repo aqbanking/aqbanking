@@ -243,31 +243,31 @@ void AB_ImExporter_Utf8ToDta(const char *p,
                              int size,
                              GWEN_BUFFER *buf)
 {
-  while (*p) {
+  if (p==NULL || buf==NULL || (size<0 && size!=-1))
+    return;
+
+  while ((size==-1 || size>0) && *p) {
     unsigned int c;
 
-    if (!size)
-      break;
-
     c=(unsigned char)(*(p++));
-    if (size!=-1)
+    if (size>0)
       size--;
     switch (c & 0xc0) {
     case 0xc0:
-      if (!size) {
+      if (size==0 || *p=='\0') {
         DBG_ERROR(AQBANKING_LOGDOMAIN, "Incomplete UTF-8 sequence");
         c=' ';
         break;
       }
       c=(unsigned char)(*(p++));
-      if (size!=-1)
+      if (size>0)
         size--;
       if ((c & 0xc0) != 0x80) {
         DBG_ERROR(AQBANKING_LOGDOMAIN, "Invalid UTF-8 sequence");
         c=' ';
         break;
       }
-      if (size && (*p & 0xc0) == 0x80)
+      if ((size==-1 || size>0) && (((unsigned char)*p) & 0xc0) == 0x80)
         /* a sequence of 3 bytes and more cannot be translated to DTA */
         goto nextUtf8;
       switch (c) {
@@ -296,18 +296,18 @@ void AB_ImExporter_Utf8ToDta(const char *p,
       DBG_ERROR(AQBANKING_LOGDOMAIN, "Invalid UTF-8 sequence");
     nextUtf8:
       c=' ';
-      while (size && (*p & 0xc0) == 0x80) {
+      while ((size==-1 || size>0) && (((unsigned char)*p) & 0xc0) == 0x80) {
         p++;
-        if (size!=-1)
+        if (size>0)
           size--;
       }
       break;
 
     default:
-      c=toupper(c);
-      if (!(isdigit(c) ||
+      c=(unsigned int)toupper((unsigned char)c);
+      if (!(isdigit((unsigned char)c) ||
             (c>='A' && c<='Z') ||
-            (strchr(" .,&-+*%/$", c))))
+            (strchr(" .,&-+*%/$", (int)c))))
         c=' ';
     } /* switch */
     GWEN_Buffer_AppendByte(buf, c);

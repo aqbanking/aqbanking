@@ -525,37 +525,48 @@ int _readSecurities(AH_JOB *j, AB_IMEXPORTER_CONTEXT *ctx, const char *docType, 
     p=GWEN_DB_GetCharValue(dbSecurity, "units", 0, NULL);
     if (p) {
       aval=AB_Value_fromString(p);
-      AB_Security_SetUnits(asec, aval);
-      AB_Value_free(aval);
+      if (aval) {
+        AB_Security_SetUnits(asec, aval);
+        AB_Value_free(aval);
+      }
     }
 
     p=GWEN_DB_GetCharValue(dbSecurity, "unitPriceValue/value", 0, NULL);
     if (p) {
       aval=AB_Value_fromString(p);
-      p=GWEN_DB_GetCharValue(dbSecurity, "unitPriceValue/currency", 0, NULL);
-      if (p)
-        AB_Value_SetCurrency(aval, p);
-      AB_Security_SetUnitPriceValue(asec, aval);
-      AB_Value_free(aval);
+      if (aval) {
+        p=GWEN_DB_GetCharValue(dbSecurity, "unitPriceValue/currency", 0, NULL);
+        if (p)
+          AB_Value_SetCurrency(aval, p);
+        AB_Security_SetUnitPriceValue(asec, aval);
+        AB_Value_free(aval);
+      }
     }
 
     p=GWEN_DB_GetCharValue(dbSecurity, "unitPriceDate", 0, NULL);
     if (p) {
       gt=GWEN_Time_fromString(p, "YYYYMMDD");
-      if (gt)
+      if (gt) {
         AB_Security_SetUnitPriceDate(asec, gt);
+        GWEN_Time_free(gt);
+        gt=NULL;
+      }
     }
 
     p=GWEN_DB_GetCharValue(dbSecurity, "unitPriceDateTime", 0, NULL);
     if (p) {
       gt=GWEN_Time_fromString(p, "YYYYMMDDhhmmss");
-      if (gt)
+      if (gt) {
         AB_Security_SetUnitPriceDate(asec, gt);
+        GWEN_Time_free(gt);
+        gt=NULL;
+      }
     }
 
     AB_ImExporterContext_AddSecurity(ctx, asec);
 
     GWEN_Time_free(gt);
+    gt=NULL;
 
     dbSecurity=GWEN_DB_FindNextGroup(dbSecurity, "security");
   } /* while */

@@ -79,8 +79,6 @@ static int _parseTransData(AH_JOB *j, AB_IMEXPORTER_ACCOUNTINFO *ai,
 static AB_TRANSACTION *_readCreditCardTransactionFromResponse(AB_USER *u, AB_ACCOUNT *a, GWEN_DB_NODE *dbTransaction);
 static AB_VALUE *_readValueFromCreditCardTransResp(GWEN_DB_NODE *dbTransaction);
 
-static void _appendBufferToFile(const char *fname, const char *ptr, uint32_t length);
-
 
 
 /* ------------------------------------------------------------------------------------------------
@@ -299,11 +297,6 @@ int _jobApi_ProcessForBankAccount(AH_JOB *j, AB_IMEXPORTER_CONTEXT *ctx)
     AH_Job_SetStatus(j, AH_JobStatusError);
     return rv;
   }
-
-  if (getenv("AQHBCI_LOGBOOKED"))
-    _appendBufferToFile("/tmp/booked.mt", GWEN_Buffer_GetStart(tbooked), GWEN_Buffer_GetUsedBytes(tbooked));
-  if (getenv("AQHBCI_LOGNOTED"))
-    _appendBufferToFile("/tmp/noted.mt", GWEN_Buffer_GetStart(tnoted), GWEN_Buffer_GetUsedBytes(tnoted));
 
   ai=AB_Provider_GetOrAddAccountInfoForAccount(ctx, a);
   rv=_parseTransData(j, ai,
@@ -604,25 +597,6 @@ int _jobApi_HandleCommand(AH_JOB *j, const AB_TRANSACTION *t)
   }
 
   return 0;
-}
-
-
-
-void _appendBufferToFile(const char *fname, const char *ptr, uint32_t length)
-{
-  if (ptr && length) {
-    FILE *f;
-
-    f=fopen(fname, "w+");
-    if (f) {
-      if (fwrite(ptr, length, 1, f)!=1) {
-        DBG_ERROR(AQHBCI_LOGDOMAIN, "fwrite: %s", strerror(errno));
-      }
-      if (fclose(f)) {
-        DBG_ERROR(AQHBCI_LOGDOMAIN, "fclose: %s", strerror(errno));
-      }
-    }
-  }
 }
 
 

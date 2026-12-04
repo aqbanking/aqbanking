@@ -27,6 +27,7 @@
  */
 
 /** @return 0 if undecided, 1 if acceptable, negative on error */
+static const char *_getCertKeyFingerprint(const GWEN_SSLCERTDESCR *cert);
 static int _checkCert(GWEN_SYNCIO *sio, const GWEN_SSLCERTDESCR *cert);
 static int _checkStoredUserCerts(AB_USER *u, const GWEN_SSLCERTDESCR *cert);
 static int _checkAgainstStoredCert(const GWEN_SSLCERTDESCR *cert, GWEN_SSLCERTDESCR *storedCert, GWEN_DB_NODE *dbC);
@@ -77,6 +78,7 @@ void AB_SioTlsExt_Unextend(GWEN_SYNCIO *sio)
   /* unlink from GWEN_SYNCIO object */
   DBG_INFO(AQBANKING_LOGDOMAIN, "Unlinking SIO from banking object");
   GWEN_INHERIT_UNLINK(GWEN_SYNCIO, AB_SIOTLS_EXT, sio);
+  GWEN_FREE_OBJECT(xsio);
 }
 
 
@@ -165,15 +167,35 @@ int _checkCert(GWEN_SYNCIO *sio, const GWEN_SSLCERTDESCR *cert)
 
 
 
+const char *_getCertKeyFingerprint(const GWEN_SSLCERTDESCR *cert)
+{
+  const char *s;
+
+  if (cert==NULL)
+    return NULL;
+  s=GWEN_SslCertDescr_GetFingerPrintSha512(cert);
+  if (s && *s)
+    return s;
+  s=GWEN_SslCertDescr_GetFingerPrint(cert);
+  if (s && *s)
+    return s;
+  return NULL;
+}
+
+
+
 int _checkStoredUserCerts(AB_USER *u, const GWEN_SSLCERTDESCR *cert)
 {
   GWEN_DB_NODE *dbCerts;
-  GWEN_DB_NODE *dbC;
-  const char *sFingerprint;
+  GWEN_DB_NODE *dbC=NULL;
+  const char *sSha512;
+  const char *sMd5;
+  const char *sLookupKey=NULL;
 
   assert(u);
 
-  sFingerprint=GWEN_SslCertDescr_GetFingerPrint(cert);
+  sSha512=GWEN_SslCertDescr_GetFingerPrintSha512(cert);
+  sMd5=GWEN_SslCertDescr_GetFingerPrint(cert);
 
   /* get or create user-based certificate store */
   dbCerts=AB_User_GetCertDb(u);
@@ -182,8 +204,17 @@ int _checkStoredUserCerts(AB_USER *u, const GWEN_SSLCERTDESCR *cert)
     AB_User_SetCertDb(u, dbCerts);
   }
 
-  /* find group which contains the certificate with the given fingerprint */
-  dbC=GWEN_DB_GetGroup(dbCerts, GWEN_PATH_FLAGS_PATHMUSTEXIST, sFingerprint);
+  /* prefer SHA-512 fingerprint lookup, fall back to legacy MD5 entry if present */
+  if (sSha512 && *sSha512) {
+    dbC=GWEN_DB_GetGroup(dbCerts, GWEN_PATH_FLAGS_PATHMUSTEXIST | GWEN_PATH_FLAGS_NAMEMUSTEXIST, sSha512);
+    if (dbC)
+      sLookupKey=sSha512;
+  }
+  if (dbC==NULL && sMd5 && *sMd5) {
+    dbC=GWEN_DB_GetGroup(dbCerts, GWEN_PATH_FLAGS_PATHMUSTEXIST | GWEN_PATH_FLAGS_NAMEMUSTEXIST, sMd5);
+    if (dbC)
+      sLookupKey=sMd5;
+  }
   if (dbC) {
     GWEN_SSLCERTDESCR *storedCert;
     int rv;
@@ -191,7 +222,7 @@ int _checkStoredUserCerts(AB_USER *u, const GWEN_SSLCERTDESCR *cert)
     /* there is such a group, read stored certificate */
     storedCert=GWEN_SslCertDescr_fromDb(dbC);
     if (storedCert==NULL) {
-      DBG_ERROR(AQBANKING_LOGDOMAIN, "Unable to load stored certificate \"%s\"", sFingerprint);
+      DBG_ERROR(AQBANKING_LOGDOMAIN, "Unable to load stored certificate \"%s\"", sLookupKey?sLookupKey:"");
       return GWEN_ERROR_INTERNAL;
     }
 
@@ -212,13 +243,35 @@ int _checkStoredUserCerts(AB_USER *u, const GWEN_SSLCERTDESCR *cert)
 int _checkAgainstStoredCert(const GWEN_SSLCERTDESCR *cert, GWEN_SSLCERTDESCR *storedCert, GWEN_DB_NODE *dbC)
 {
   const char *sFingerprint;
+  const char *sSha512;
+  const char *sStoredSha512;
+  const char *sSha1;
+  const char *sStoredSha1;
   const char *sStatus;
   uint32_t iStatus;
   uint32_t iStoredStatus;
 
-  sFingerprint=GWEN_SslCertDescr_GetFingerPrint(cert);
+  sFingerprint=_getCertKeyFingerprint(cert);
+  sSha512=GWEN_SslCertDescr_GetFingerPrintSha512(cert);
+  sStoredSha512=GWEN_SslCertDescr_GetFingerPrintSha512(storedCert);
+  sSha1=GWEN_SslCertDescr_GetFingerPrintSha1(cert);
+  sStoredSha1=GWEN_SslCertDescr_GetFingerPrintSha1(storedCert);
   sStatus=GWEN_SslCertDescr_GetStatusText(cert);
   iStatus=GWEN_SslCertDescr_GetStatusFlags(cert);
+
+  /* verify cryptographic SHA-512 / SHA-1 fingerprints fail-closed to prevent MD5 collision or downgrade bypass */
+  if (sStoredSha512 && *sStoredSha512) {
+    if (!sSha512 || !*sSha512 || strcasecmp(sSha512, sStoredSha512)!=0) {
+      DBG_WARN(AQBANKING_LOGDOMAIN, "SHA-512 fingerprint missing or mismatch against stored certificate");
+      return 0;
+    }
+  }
+  else if (sStoredSha1 && *sStoredSha1) {
+    if (!sSha1 || !*sSha1 || strcasecmp(sSha1, sStoredSha1)!=0) {
+      DBG_WARN(AQBANKING_LOGDOMAIN, "SHA-1 fingerprint missing or mismatch against stored certificate");
+      return 0;
+    }
+  }
 
   /* get status of stored certificate */
   iStoredStatus=GWEN_SslCertDescr_GetStatusFlags(storedCert);
@@ -226,13 +279,13 @@ int _checkAgainstStoredCert(const GWEN_SSLCERTDESCR *cert, GWEN_SSLCERTDESCR *st
   /* compare status texts */
   if (iStatus==iStoredStatus) {
     /* found matching cert, return user's previous answer */
-    DBG_NOTICE(AQBANKING_LOGDOMAIN, "Found matching certificate \"%s\" with same status", sFingerprint);
-    return _checkStoredUserResponse(dbC, sFingerprint);
+    DBG_NOTICE(AQBANKING_LOGDOMAIN, "Found matching certificate \"%s\" with same status", sFingerprint?sFingerprint:"");
+    return _checkStoredUserResponse(dbC, sFingerprint?sFingerprint:"");
   } /* if same status */
   else {
     DBG_NOTICE(AQBANKING_LOGDOMAIN,
-               "Status for certificate \%s\" has changed to \"%s\" (%08x->%08x), need to present",
-               sFingerprint, sStatus,
+               "Status for certificate \"%s\" has changed to \"%s\" (%08x->%08x), need to present",
+               sFingerprint?sFingerprint:"", sStatus?sStatus:"",
                iStoredStatus, iStatus);
   }
   return 0;
@@ -344,22 +397,32 @@ void _storeCertAndUserResponseInUser(AB_USER *u, const GWEN_SSLCERTDESCR *cert, 
   const char *sFingerprint;
   const char *sStatus;
 
-  sFingerprint=GWEN_SslCertDescr_GetFingerPrint(cert);
+  sFingerprint=_getCertKeyFingerprint(cert);
   sStatus=GWEN_SslCertDescr_GetStatusText(cert);
+  if (!sFingerprint || !*sFingerprint) {
+    DBG_ERROR(AQBANKING_LOGDOMAIN, "Certificate has no fingerprint, cannot store");
+    return;
+  }
 
   dbCerts=AB_User_GetCertDb(u);
-  assert(dbCerts);
+  if (dbCerts==NULL) {
+    DBG_ERROR(AQBANKING_LOGDOMAIN, "No cert DB on user");
+    return;
+  }
 
   /* store certificate in database */
   dbC=GWEN_DB_GetGroup(dbCerts, GWEN_DB_FLAGS_OVERWRITE_GROUPS, sFingerprint);
-  assert(dbC);
+  if (dbC==NULL) {
+    DBG_ERROR(AQBANKING_LOGDOMAIN, "Could not create cert DB group for \"%s\"", sFingerprint);
+    return;
+  }
   GWEN_SslCertDescr_toDb(cert, dbC);
 
   /* store user response */
   GWEN_DB_SetIntValue(dbC, GWEN_DB_FLAGS_OVERWRITE_VARS, "userResponse", (response==1)?0:response);
   DBG_NOTICE(AQBANKING_LOGDOMAIN,
              "User response to presentation of cert \"%s\" (%s): %d",
-             sFingerprint, sStatus, (response==1)?0:response);
+             sFingerprint, sStatus?sStatus:"", (response==1)?0:response);
 
   _storeAccessDate(dbC);
 }

@@ -451,7 +451,7 @@ int AB_MsgEngine_TypeRead(GWEN_MSGENGINE *e,
           j=(unsigned char)(p[pos]);
         } /* 0x81 */
         else if (j==0x82) {
-          if (pos+1>=size) {
+          if (pos+2>=size) {
             DBG_ERROR(AQBANKING_LOGDOMAIN, "Too few bytes");
             return -1;
           }
@@ -872,7 +872,7 @@ int AB_MsgEngine_BinTypeRead(GWEN_MSGENGINE *e,
           j=(unsigned char)(p[pos]);
         } /* 0x81 */
         else if (j==0x82) {
-          if (pos+1>=size) {
+          if (pos+2>=size) {
             DBG_ERROR(AQBANKING_LOGDOMAIN, "Too few bytes");
             return -1;
           }

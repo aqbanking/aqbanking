@@ -112,7 +112,7 @@ void Ab_HttpSession_AddLog(GWEN_HTTP_SESSION *sess,
 
   if (s) {
     size_t l=strlen(s);
-    if (s) {
+    if (l>0) {
       GWEN_Buffer_AppendString(xsess->logs, s);
       if (s[l-1]!='\n')
         GWEN_Buffer_AppendByte(xsess->logs, '\n');
