@@ -18,6 +18,9 @@
 #include <gwenhywfar/text.h>
 #include <gwenhywfar/gui.h>
 
+#include <limits.h>
+#include <string.h>
+
 
 
 /* ------------------------------------------------------------------------------------------------
@@ -72,9 +75,11 @@ int _getTan(AH_TAN_MECHANISM *tanMechanism,
   const AH_TAN_METHOD *tanMethod;
 
   tanMethod=AH_TanMechanism_GetTanMethod(tanMechanism);
-  assert(tanMethod);
+  if (tanMethod==NULL)
+    return GWEN_ERROR_INVALID;
 
   if (challengePtr && challengeLen) {
+    GWEN_BUFFER *rawChallenge;
     GWEN_BUFFER *bufToken;
     GWEN_DB_NODE *dbTanMethod;
     GWEN_DB_NODE *dbMethodParams;
@@ -95,9 +100,16 @@ int _getTan(AH_TAN_MECHANISM *tanMechanism,
       return rv;
     }
 
+    rawChallenge=GWEN_Buffer_new(0, challengeLen+1, 0, 1);
+    if (rawChallenge==NULL) {
+      GWEN_DB_Group_free(dbMethodParams);
+      return GWEN_ERROR_MEMORY_FULL;
+    }
+    GWEN_Buffer_AppendBytes(rawChallenge, (const char *) challengePtr, challengeLen);
 
     bufToken=GWEN_Buffer_new(0, 256, 0, 1);
-    AH_User_MkTanName(u, (const char *) challengePtr, bufToken);
+    AH_User_MkTanName(u, GWEN_Buffer_GetStart(rawChallenge), bufToken);
+    GWEN_Buffer_free(rawChallenge);
 
     rv=GWEN_Gui_GetPassword(GWEN_GUI_INPUT_FLAGS_TAN | GWEN_GUI_INPUT_FLAGS_SHOW | GWEN_GUI_INPUT_FLAGS_DIRECT,
                             GWEN_Buffer_GetStart(bufToken),
@@ -151,8 +163,12 @@ int _extractAndSetMimeTypeAndImageData(const uint8_t *challengePtr, uint32_t cha
   int rv;
 
   /* set bin:imageData, char:mimetype */
+  if (challengeLen>(uint32_t)INT_MAX) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Image challenge too large (%u bytes)", challengeLen);
+    return GWEN_ERROR_BAD_DATA;
+  }
   p=challengePtr;
-  len=challengeLen;
+  len=(int)challengeLen;
 
   /* read 1st tag: mimetype */
   rv=_readTagHeader(&p, &len, &tagLen, 1);
@@ -223,9 +239,12 @@ void _readTagIntoDbAsString(const uint8_t *p, int tagLen, GWEN_DB_NODE *db, cons
   char *stringValue;
   int i;
 
-  stringValue=(char *) malloc(tagLen+1);
-  assert(stringValue);
-  memmove(stringValue, p, tagLen);
+  if (p==NULL || tagLen<=0)
+    return;
+  stringValue=(char *) malloc((size_t)tagLen+1);
+  if (stringValue==NULL)
+    return;
+  memmove(stringValue, p, (size_t)tagLen);
   stringValue[tagLen]=0;
 
   for (i=(tagLen-1); i>0; i--) {
