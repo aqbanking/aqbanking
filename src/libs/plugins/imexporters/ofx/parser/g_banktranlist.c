@@ -70,6 +70,8 @@ void AIO_OfxGroup_BANKTRANLIST_FreeData(void *bp, void *p)
   assert(xg);
   AB_Transaction_List2_freeAll(xg->transactionList);
 
+  free(xg->dtstart);
+  free(xg->dtend);
   free(xg->currentElement);
   GWEN_FREE_OBJECT(xg);
 }

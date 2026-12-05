@@ -1056,6 +1056,20 @@ int _setupTanJobStage2OrS(AH_JOB *tanJob2, const AH_JOB *workJob, const AH_JOB *
 
 
 
+static void _wipeMemory(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  if (p==NULL)
+    return;
+  while (len>0) {
+    *p++=0;
+    len--;
+  }
+}
+
+
+
 int _inputTanForQueueWithChallenges(AH_OUTBOX_CBOX *cbox,
 				    AH_DIALOG *dlg,
 				    const char *challenge,
@@ -1070,10 +1084,12 @@ int _inputTanForQueueWithChallenges(AH_OUTBOX_CBOX *cbox,
     memset(tanBuffer, 0, sizeof(tanBuffer));
     rv=AH_OutboxCBox_InputTanWithChallenge(cbox, dlg, challenge, challengeHhd, tanBuffer, 1, sizeof(tanBuffer)-1);
     if (rv) {
+      _wipeMemory(tanBuffer, sizeof(tanBuffer));
       DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
       return rv;
     }
     AH_JobQueue_SetUsedTan(jobQueue, tanBuffer);
+    _wipeMemory(tanBuffer, sizeof(tanBuffer));
     return 0;
   }
   else {

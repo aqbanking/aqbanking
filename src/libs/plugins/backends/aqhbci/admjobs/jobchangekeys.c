@@ -960,7 +960,10 @@ int AH_Job_ChangeKeys_NextMsg(AH_JOB *j)
           // so store server-keys from actual user (the now imported) on the new token
           //DBG_NOTICE(AQHBCI_LOGDOMAIN, "%s(): ctx %p.", __FUNCTION__, jd->ctx);
           jd->ctx = GWEN_Crypt_Token_GetContext(jd->ct, jd->tokenCtxId, 0);
-          //DBG_NOTICE(AQHBCI_LOGDOMAIN, "%s(): -> ctx %p.", __FUNCTION__, jd->ctx);
+          if (jd->ctx == NULL) {
+            DBG_ERROR(AQHBCI_LOGDOMAIN, "%s(): get crypt token context failed.", __FUNCTION__);
+            rv = onError("GWEN_Crypt_Token_GetContext() failed.", -1);
+          }
           for (i = 0; (rv == 0) && (i < 2); i++) {
             const GWEN_CRYPT_TOKEN_KEYINFO *tmp = NULL;
             uint8_t *m = NULL, *e = NULL;
@@ -991,43 +994,64 @@ int AH_Job_ChangeKeys_NextMsg(AH_JOB *j)
             }
 
             ml = GWEN_Crypt_Key_GetKeySize(bk);
-            el = 3;
-
-            if (ml) {
-              m = malloc(ml);
-              e = malloc(el);
-              GWEN_Crypt_KeyRsa_GetModulus(bk, m, &ml);
-              GWEN_Crypt_KeyRsa_GetExponent(bk, e, &el);
+            if (ml == 0 || ml > 4096) {
+              DBG_ERROR(AQHBCI_LOGDOMAIN, "%s(): invalid bank key size (%lu).", __FUNCTION__, (unsigned long)ml);
+              rv = -1;
+              continue;
             }
-            tmp = GWEN_Crypt_Token_GetKeyInfo(jd->ct, id, 0, 0);
-            DBG_NOTICE(AQHBCI_LOGDOMAIN, "%s(): k %ld m %ld %p e %ld %p.", __FUNCTION__, (long)id, (long)ml, m, (long)el, e);
-            if (!tmp) {
-              DBG_ERROR(AQHBCI_LOGDOMAIN, "%s(): damn, get keyinfo '%c' failed.", __FUNCTION__, (i == 0) ? 'V' : 'S');
-              rv = onError("GWEN_Crypt_Token_GetKeyInfo() failed.", -1);
+
+            el = (ml >= 32) ? ml : 32;
+            m = (uint8_t *)malloc(ml);
+            e = (uint8_t *)malloc(el);
+            if (m == NULL || e == NULL) {
+              DBG_ERROR(AQHBCI_LOGDOMAIN, "%s(): out of memory allocating key buffers.", __FUNCTION__);
+              free(m);
+              free(e);
+              rv = GWEN_ERROR_MEMORY_FULL;
+              continue;
+            }
+
+            if (GWEN_Crypt_KeyRsa_GetModulus(bk, m, &ml) != 0 || ml == 0) {
+              DBG_ERROR(AQHBCI_LOGDOMAIN, "%s(): GWEN_Crypt_KeyRsa_GetModulus() failed.", __FUNCTION__);
+              rv = -1;
+            }
+            else if (GWEN_Crypt_KeyRsa_GetExponent(bk, e, &el) != 0 || el == 0) {
+              DBG_ERROR(AQHBCI_LOGDOMAIN, "%s(): GWEN_Crypt_KeyRsa_GetExponent() failed.", __FUNCTION__);
+              rv = -1;
+            }
+
+            if (rv == 0) {
+              tmp = GWEN_Crypt_Token_GetKeyInfo(jd->ct, id, 0, 0);
+              DBG_NOTICE(AQHBCI_LOGDOMAIN, "%s(): k %ld m %ld %p e %ld %p.", __FUNCTION__, (long)id, (long)ml, m, (long)el, e);
+              if (!tmp) {
+                DBG_ERROR(AQHBCI_LOGDOMAIN, "%s(): damn, get keyinfo '%c' failed.", __FUNCTION__, (i == 0) ? 'V' : 'S');
+                rv = onError("GWEN_Crypt_Token_GetKeyInfo() failed.", -1);
+              }
             }
             if (rv == 0) {
               GWEN_CRYPT_TOKEN_KEYINFO *ki = GWEN_Crypt_Token_KeyInfo_dup(tmp);
-              uint32_t flags = GWEN_Crypt_Token_KeyInfo_GetFlags(ki);
-              GWEN_Crypt_Token_KeyInfo_SetFlags(ki,
-                                                flags | GWEN_CRYPT_TOKEN_KEYFLAGS_HASMODULUS | GWEN_CRYPT_TOKEN_KEYFLAGS_HASEXPONENT);
-              GWEN_Crypt_Token_KeyInfo_SetModulus(ki, m, ml);
-              GWEN_Crypt_Token_KeyInfo_SetExponent(ki, e, el);
-              GWEN_Crypt_Token_KeyInfo_SetKeySize(ki, ml);
-              GWEN_Crypt_Token_KeyInfo_SetKeyNumber(ki, GWEN_Crypt_Key_GetKeyNumber(bk));
-              GWEN_Crypt_Token_KeyInfo_SetKeyVersion(ki, GWEN_Crypt_Key_GetKeyVersion(bk));
-              if (GWEN_Crypt_Token_SetKeyInfo(jd->ct, id, ki, 0)) {
-                DBG_ERROR(AQHBCI_LOGDOMAIN, "%s(): GWEN_Crypt_Token_SetKeyInfo() failed.", __FUNCTION__);
-                rv = -1;
+              if (ki == NULL) {
+                DBG_ERROR(AQHBCI_LOGDOMAIN, "%s(): GWEN_Crypt_Token_KeyInfo_dup() failed.", __FUNCTION__);
+                rv = GWEN_ERROR_MEMORY_FULL;
               }
-              else
-                ki = NULL;
-              if (ki)
+              else {
+                uint32_t flags = GWEN_Crypt_Token_KeyInfo_GetFlags(ki);
+                GWEN_Crypt_Token_KeyInfo_SetFlags(ki,
+                                                  flags | GWEN_CRYPT_TOKEN_KEYFLAGS_HASMODULUS | GWEN_CRYPT_TOKEN_KEYFLAGS_HASEXPONENT);
+                GWEN_Crypt_Token_KeyInfo_SetModulus(ki, m, ml);
+                GWEN_Crypt_Token_KeyInfo_SetExponent(ki, e, el);
+                GWEN_Crypt_Token_KeyInfo_SetKeySize(ki, ml);
+                GWEN_Crypt_Token_KeyInfo_SetKeyNumber(ki, GWEN_Crypt_Key_GetKeyNumber(bk));
+                GWEN_Crypt_Token_KeyInfo_SetKeyVersion(ki, GWEN_Crypt_Key_GetKeyVersion(bk));
+                if (GWEN_Crypt_Token_SetKeyInfo(jd->ct, id, ki, 0)) {
+                  DBG_ERROR(AQHBCI_LOGDOMAIN, "%s(): GWEN_Crypt_Token_SetKeyInfo() failed.", __FUNCTION__);
+                  rv = -1;
+                }
                 GWEN_Crypt_Token_KeyInfo_free(ki);
+              }
             }
-            if (m)
-              free(m);
-            if (e)
-              free(e);
+            free(m);
+            free(e);
           }
           if (rv == 0) {
             rv = onServerKeysImported(jd);

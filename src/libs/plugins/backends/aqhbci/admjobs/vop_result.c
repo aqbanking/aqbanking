@@ -46,6 +46,10 @@ AH_VOP_RESULT *AH_VopResult_new()
 void AH_VopResult_free(AH_VOP_RESULT *vr)
 {
   if (vr) {
+    free(vr->localBic);
+    free(vr->remoteIban);
+    free(vr->remoteName);
+    free(vr->altRemoteName);
     GWEN_LIST_FINI(AH_VOP_RESULT, vr);
     GWEN_FREE_OBJECT(vr);
   }
@@ -180,6 +184,8 @@ int AH_VopResult_List_HasOnlyMatches(const AH_VOP_RESULT_LIST *vrList)
 
 int AH_VopResultCode_fromString(const char *sResult)
 {
+  if (sResult==NULL)
+    return AH_VopResultCodeNone;
   if (strcasecmp(sResult, "RCVC")==0)
     return AH_VopResultCodeMatch;
   else if (strcasecmp(sResult, "RVMC")==0)

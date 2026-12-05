@@ -20,10 +20,12 @@
 #include <gwenhywfar/debug.h>
 
 #include <ctype.h>
+#include <limits.h>
 
 
 
 #define AQFINTS_PARSER_HBCI_BUFFERSIZE 1024
+#define AQFINTS_PARSER_HBCI_MAX_BIN_LEN (64U * 1024U * 1024U)
 
 
 
@@ -394,21 +396,35 @@ int readBin(AQFINTS_ELEMENT *targetElement, const uint8_t *ptrBuf, uint32_t lenB
 {
   uint32_t origLenBuf;
 
+  if (ptrBuf==NULL) {
+    DBG_ERROR(AQFINTS_PARSER_LOGDOMAIN, "NULL binary data buffer");
+    return GWEN_ERROR_BAD_DATA;
+  }
+
   origLenBuf=lenBuf;
 
   if (lenBuf && *ptrBuf=='@') {
     uint32_t lenBinary=0;
+    int hasDigit=0;
 
     ptrBuf++;
     lenBuf--;
 
-    while (lenBuf && *ptrBuf && isdigit(*ptrBuf)) {
-      lenBinary*=10;
-      lenBinary+=((*ptrBuf)-'0');
+    while (lenBuf && *ptrBuf && isdigit((unsigned char)*ptrBuf)) {
+      uint32_t digit=(uint32_t)((*ptrBuf)-'0');
+
+      if (lenBinary>(AQFINTS_PARSER_HBCI_MAX_BIN_LEN-digit)/10U) {
+        DBG_ERROR(AQFINTS_PARSER_LOGDOMAIN, "Binary data length exceeds limit");
+        return GWEN_ERROR_BAD_DATA;
+      }
+      lenBinary=(lenBinary*10U)+digit;
+      hasDigit=1;
       ptrBuf++;
       lenBuf--;
     }
-    if (lenBuf && *ptrBuf=='@') {
+    if (hasDigit && lenBuf && *ptrBuf=='@') {
+      uint32_t consumed;
+
       ptrBuf++;
       lenBuf--;
 
@@ -424,7 +440,10 @@ int readBin(AQFINTS_ELEMENT *targetElement, const uint8_t *ptrBuf, uint32_t lenB
       AQFINTS_Element_AddFlags(targetElement, AQFINTS_ELEMENT_FLAGS_ISBIN);
       ptrBuf+=lenBinary;
       lenBuf-=lenBinary;
-      return (int)(origLenBuf-lenBuf);
+      consumed=origLenBuf-lenBuf;
+      if (consumed>(uint32_t)INT_MAX)
+        return GWEN_ERROR_BAD_DATA;
+      return (int)consumed;
     }
   }
 
