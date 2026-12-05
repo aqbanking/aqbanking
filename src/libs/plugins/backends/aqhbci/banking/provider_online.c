@@ -1061,6 +1061,20 @@ int AH_Provider_GetItanModes(AB_PROVIDER *pro, AB_USER *u,
 
 
 
+static void _wipeMemory(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  if (p==NULL)
+    return;
+  while (len>0) {
+    *p++=0;
+    len--;
+  }
+}
+
+
+
 int AH_Provider_ChangePin(AB_PROVIDER *pro, AB_USER *u,
                           AB_IMEXPORTER_CONTEXT *ctx,
                           int withProgress, int nounmount, int doLock)
@@ -1098,10 +1112,12 @@ int AH_Provider_ChangePin(AB_PROVIDER *pro, AB_USER *u,
                        pwbuf,
                        0, 8, 0);
   if (rv<0) {
+    _wipeMemory(pwbuf, sizeof(pwbuf));
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
     return rv;
   }
   job=AH_Job_ChangePin_new(pro, u, pwbuf);
+  _wipeMemory(pwbuf, sizeof(pwbuf));
   if (!job) {
     DBG_ERROR(AQHBCI_LOGDOMAIN, "Job not supported, should not happen");
     return GWEN_ERROR_GENERIC;

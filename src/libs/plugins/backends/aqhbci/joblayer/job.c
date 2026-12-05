@@ -44,6 +44,23 @@ GWEN_INHERIT_FUNCTIONS(AH_JOB);
 
 
 static void _flagsToBuffer(uint32_t flags, GWEN_BUFFER *dbuf);
+static void _freeSecretString(char *s);
+
+
+
+static void _freeSecretString(char *s)
+{
+  if (s) {
+    volatile unsigned char *p=(volatile unsigned char *)s;
+    size_t len=strlen(s);
+
+    while (len>0) {
+      *p++=0;
+      len--;
+    }
+    free(s);
+  }
+}
 
 
 
@@ -63,7 +80,7 @@ void AH_Job_free(AH_JOB *j)
       free(j->dialogId);
       free(j->expectedSigner);
       free(j->expectedCrypter);
-      free(j->usedTan);
+      _freeSecretString(j->usedTan);
       GWEN_MsgEngine_free(j->msgEngine);
       GWEN_DB_Group_free(j->jobParams);
       GWEN_DB_Group_free(j->jobArguments);
@@ -1122,11 +1139,15 @@ void AH_Job_Dump(const AH_JOB *j, FILE *f, unsigned int insert)
 
   for (k=0; k<insert; k++)
     fprintf(f, " ");
-  fprintf(f, "DialogId      : %s\n", j->dialogId);
+  fprintf(f, "DialogId      : %s\n", j->dialogId ? j->dialogId : "(none)");
 
   for (k=0; k<insert; k++)
     fprintf(f, " ");
-  fprintf(f, "Owner         : %s\n", AB_User_GetCustomerId(j->user));
+  {
+    const char *owner=j->user ? AB_User_GetCustomerId(j->user) : NULL;
+
+    fprintf(f, "Owner         : %s\n", owner ? owner : "(none)");
+  }
 
   for (k=0; k<insert; k++)
     fprintf(f, " ");
@@ -1419,11 +1440,11 @@ void AH_Job_SetUsedTan(AH_JOB *j, const char *s)
   assert(j);
   assert(j->usage);
 
-  DBG_DEBUG(AQHBCI_LOGDOMAIN, "Changing TAN in job [%s](%08x) from [%s] to [%s]",
-            j->name, j->id,
-            (j->usedTan)?(j->usedTan):"(empty)",
-            s?s:"(empty)");
-  free(j->usedTan);
+  DBG_DEBUG(AQHBCI_LOGDOMAIN, "Changing TAN in job [%s](%08x) from %s to %s",
+            j->name ? j->name : "(unnamed)", j->id,
+            (j->usedTan)?"(set)":"(empty)",
+            s?"(set)":"(empty)");
+  _freeSecretString(j->usedTan);
   if (s) {
     j->usedTan=strdup(s);
   }
