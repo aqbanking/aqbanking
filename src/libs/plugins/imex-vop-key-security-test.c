@@ -530,8 +530,14 @@ static int _testJobQueueSecretWipe(void)
     CHECK_EXPR(jq!=NULL);
     if (jq!=NULL) {
       AH_JobQueue_SetUsedPin(jq, "mock-pin-12345");
+      AH_JobQueue_SetUsedPin(jq, AH_JobQueue_GetUsedPin(jq));
+      CHECK_EXPR(AH_JobQueue_GetUsedPin(jq)!=NULL &&
+                 strcmp(AH_JobQueue_GetUsedPin(jq), "mock-pin-12345")==0);
       AH_JobQueue_SetUsedPin(jq, "mock-pin-67890");
       AH_JobQueue_SetUsedTan(jq, "mock-tan-111111");
+      AH_JobQueue_SetUsedTan(jq, AH_JobQueue_GetUsedTan(jq));
+      CHECK_EXPR(AH_JobQueue_GetUsedTan(jq)!=NULL &&
+                 strcmp(AH_JobQueue_GetUsedTan(jq), "mock-tan-111111")==0);
       AH_JobQueue_SetUsedTan(jq, "mock-tan-222222");
       AH_JobQueue_free(jq);
     }
