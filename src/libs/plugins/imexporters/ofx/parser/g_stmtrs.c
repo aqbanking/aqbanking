@@ -230,6 +230,12 @@ int AIO_OfxGroup_STMTRS_EndSubGroup(AIO_OFX_GROUP *g, AIO_OFX_GROUP *sg)
     if (tl) {
       AB_TRANSACTION_LIST2_ITERATOR *it;
 
+      if (xg->accountInfo==NULL) {
+        DBG_ERROR(AQBANKING_LOGDOMAIN, "Received BANKTRANLIST without account info");
+        AB_Transaction_List2_freeAll(tl);
+        return GWEN_ERROR_BAD_DATA;
+      }
+
       it=AB_Transaction_List2_First(tl);
       if (it) {
         AB_TRANSACTION *t;
@@ -270,6 +276,11 @@ int AIO_OfxGroup_STMTRS_EndSubGroup(AIO_OFX_GROUP *g, AIO_OFX_GROUP *sg)
     if (v) {
       AB_BALANCE *bal;
 
+      if (xg->accountInfo==NULL) {
+        DBG_ERROR(AQBANKING_LOGDOMAIN, "Received LEDGERBAL without account info");
+        return GWEN_ERROR_BAD_DATA;
+      }
+
       bal=AB_Balance_new();
       AB_Balance_SetType(bal, AB_Balance_TypeBooked);
       AB_Balance_SetDate(bal, dt);
@@ -294,6 +305,11 @@ int AIO_OfxGroup_STMTRS_EndSubGroup(AIO_OFX_GROUP *g, AIO_OFX_GROUP *sg)
     v=AIO_OfxGroup_BAL_GetValue(sg);
     if (v) {
       AB_BALANCE *bal;
+
+      if (xg->accountInfo==NULL) {
+        DBG_ERROR(AQBANKING_LOGDOMAIN, "Received AVAILBAL without account info");
+        return GWEN_ERROR_BAD_DATA;
+      }
 
       bal=AB_Balance_new();
       AB_Balance_SetType(bal, AB_Balance_TypeNoted);

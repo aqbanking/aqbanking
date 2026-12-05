@@ -320,11 +320,11 @@ void AB_ImExporter_DtaToUtf8(const char *p,
                              int size,
                              GWEN_BUFFER *buf)
 {
-  while (*p) {
-    unsigned int c;
+  if (p==NULL || buf==NULL || (size<0 && size!=-1))
+    return;
 
-    if (!size)
-      break;
+  while ((size==-1 || size>0) && *p) {
+    unsigned int c;
 
     c=(unsigned char)(*(p++));
     switch (c) {
@@ -356,7 +356,7 @@ void AB_ImExporter_DtaToUtf8(const char *p,
       }
       GWEN_Buffer_AppendByte(buf, c);
     }
-    if (size!=-1)
+    if (size>0)
       size--;
   } /* while */
 }
@@ -399,11 +399,11 @@ void AB_ImExporter_Iso8859_1ToUtf8(const char *p,
                                    int size,
                                    GWEN_BUFFER *buf)
 {
-  while (*p) {
-    unsigned int c;
+  if (p==NULL || buf==NULL || (size<0 && size!=-1))
+    return;
 
-    if (!size)
-      break;
+  while ((size==-1 || size>0) && *p) {
+    unsigned int c;
 
     c=(unsigned char)(*(p++));
     if (c<32 || c==127)
@@ -413,7 +413,7 @@ void AB_ImExporter_Iso8859_1ToUtf8(const char *p,
       c &= ~0x40;
     }
     GWEN_Buffer_AppendByte(buf, c);
-    if (size!=-1)
+    if (size>0)
       size--;
   } /* while */
 }

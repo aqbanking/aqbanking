@@ -187,9 +187,10 @@ int _copyTransactionsAndFillGaps(AB_IMEXPORTER_CONTEXT *inCtx,
         allOk=0;
         AB_Transaction_SetStatus(tCopy, AB_Transaction_StatusError);
       }
-
-      /* fill missing fields in transaction from account spec */
-      AB_Banking_FillTransactionFromAccountSpec(tCopy, as);
+      else {
+        /* fill missing fields in transaction from account spec */
+        AB_Banking_FillTransactionFromAccountSpec(tCopy, as);
+      }
 
       /* add to new context */
       AB_ImExporterContext_AddTransaction(outCtx, tCopy);

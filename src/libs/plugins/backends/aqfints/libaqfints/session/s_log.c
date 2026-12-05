@@ -27,14 +27,22 @@
 #include <gwenhywfar/syncio_file.h>
 
 
+#define AQFINTS_LOG_MAX_BIN_LEN (64U * 1024U * 1024U)
+#define AQFINTS_LOG_MAX_HNVSD_DEPTH 4
+
+
+
 /* ------------------------------------------------------------------------------------------------
  * forward declarations
  * ------------------------------------------------------------------------------------------------
  */
 
 
-static int _anonHnsha(const uint8_t *psegment, unsigned int slen, GWEN_SYNCIO *sio);
-static int _anonHkpae(const uint8_t *psegment, unsigned int slen, GWEN_SYNCIO *sio);
+static uint32_t _findSegmentLen(const uint8_t *p, uint32_t bleft);
+static int _writeMaskedBytes(GWEN_SYNCIO *sio, uint32_t count);
+static int _anonFields(const uint8_t *psegment, uint32_t slen, int minPlusCount, GWEN_SYNCIO *sio);
+static int _anonHnvsd(const uint8_t *psegment, uint32_t slen, GWEN_SYNCIO *sio, int depth);
+static int _logRedactedBuffer(const uint8_t *ptrLogData, uint32_t lenLogData, GWEN_SYNCIO *sio, int depth);
 static int _setCharValue(GWEN_DB_NODE *n, uint32_t flags, const char *path, const char *val);
 
 
@@ -53,13 +61,17 @@ void AQFINTS_Session_LogMessage(AQFINTS_SESSION *sess,
 {
   GWEN_DB_NODE *db;
   GWEN_SYNCIO *sio;
-  unsigned int bsize;
   const char *logFile;
   int vmajor, vminor, vpatchlevel, vbuild;
   char vbuf[32];
   int rv;
 
   assert(sess);
+
+  if (lenLogData>0 && ptrLogData==NULL) {
+    DBG_ERROR(AQFINTS_LOGDOMAIN, "NULL log buffer with non-zero length");
+    return;
+  }
 
   logFile=AQFINTS_Session_GetLogFile(sess);
   if (!logFile) {
@@ -129,72 +141,15 @@ void AQFINTS_Session_LogMessage(AQFINTS_SESSION *sess,
   }
 
   /* write data */
-  bsize=lenLogData;
-  if (bsize) {
-    const uint8_t *p;
-    unsigned int bleft;
-
-    bleft=bsize;
-    p=ptrLogData;
-    while (bleft) {
-      const uint8_t *segEnd;
-      unsigned int slen;
-
-      if (*p=='\'') {
-        rv=GWEN_SyncIo_WriteForced(sio, p, 1);
-        if (rv<0) {
-          DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", rv);
-          GWEN_SyncIo_Disconnect(sio);
-          GWEN_SyncIo_free(sio);
-          GWEN_DB_Group_free(db);
-          return;
-        }
-
-        p++;
-        bleft--;
-      }
-      else {
-        segEnd=(const uint8_t *) strchr((const char *) p, '\'');
-        if (segEnd==NULL) {
-          /* no segment end found, write rest of the buffer */
-          rv=GWEN_SyncIo_WriteForced(sio, p, bleft);
-          if (rv<0) {
-            DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", rv);
-            GWEN_SyncIo_Disconnect(sio);
-            GWEN_SyncIo_free(sio);
-            GWEN_DB_Group_free(db);
-            return;
-          }
-          break;
-        }
-
-        assert(segEnd);
-        slen=segEnd-p+1;
-        assert(slen);
-
-        if (strncasecmp((const char *) p, "HNSHA:", 6)==0)
-          rv=_anonHnsha(p, slen, sio);
-        else if (strncasecmp((const char *) p, "HKPAE:", 6)==0 || strncasecmp((const char *) p, "DKPAE:", 6)==0)
-          rv=_anonHkpae(p, slen, sio);
-        /* add more segments with confidential data here */
-        else {
-          unsigned int l;
-
-          l=slen;
-          rv=GWEN_SyncIo_WriteForced(sio, (const uint8_t *)p, l);
-        }
-        if (rv<0) {
-          DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", rv);
-          GWEN_SyncIo_Disconnect(sio);
-          GWEN_SyncIo_free(sio);
-          GWEN_DB_Group_free(db);
-          return;
-        }
-
-        bleft-=slen;
-        p=segEnd+1;
-      }
-    } /* while bleft */
+  if (lenLogData>0) {
+    rv=_logRedactedBuffer(ptrLogData, lenLogData, sio, 0);
+    if (rv<0) {
+      DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", rv);
+      GWEN_SyncIo_Disconnect(sio);
+      GWEN_SyncIo_free(sio);
+      GWEN_DB_Group_free(db);
+      return;
+    }
   }
 
   /* add LF for better readability */
@@ -212,6 +167,7 @@ void AQFINTS_Session_LogMessage(AQFINTS_SESSION *sess,
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
     GWEN_SyncIo_free(sio);
+    GWEN_DB_Group_free(db);
     return;
   }
 
@@ -223,96 +179,218 @@ void AQFINTS_Session_LogMessage(AQFINTS_SESSION *sess,
 
 
 
-int _anonHnsha(const uint8_t *psegment, unsigned int slen, GWEN_SYNCIO *sio)
+uint32_t _findSegmentLen(const uint8_t *p, uint32_t bleft)
+{
+  uint32_t i=0;
+  int escaped=0;
+
+  while (i<bleft) {
+    if (escaped) {
+      escaped=0;
+      i++;
+      continue;
+    }
+    if (p[i]=='?') {
+      escaped=1;
+      i++;
+      continue;
+    }
+    if (p[i]=='@') {
+      uint32_t j=i+1;
+      uint32_t blen=0;
+      int hasDigit=0;
+      int overflow=0;
+
+      while (j<bleft && p[j]>='0' && p[j]<='9') {
+        uint32_t digit=(uint32_t)(p[j]-'0');
+
+        if (blen>(AQFINTS_LOG_MAX_BIN_LEN-digit)/10U) {
+          overflow=1;
+          break;
+        }
+        blen=(blen*10U)+digit;
+        hasDigit=1;
+        j++;
+      }
+      if (!overflow && hasDigit && j<bleft && p[j]=='@') {
+        uint32_t payloadStart=j+1;
+
+        if (blen<=(bleft-payloadStart)) {
+          i=payloadStart+blen;
+          continue;
+        }
+        return bleft;
+      }
+    }
+    if (p[i]=='\'')
+      return i+1;
+    i++;
+  }
+
+  return bleft;
+}
+
+
+
+int _writeMaskedBytes(GWEN_SYNCIO *sio, uint32_t count)
+{
+  static const uint8_t stars[65]="****************************************************************";
+
+  while (count>0) {
+    uint32_t chunk=(count>64U)?64U:count;
+    int rv;
+
+    rv=GWEN_SyncIo_WriteForced(sio, stars, chunk);
+    if (rv<0)
+      return rv;
+    count-=chunk;
+  }
+  return 0;
+}
+
+
+
+int _anonFields(const uint8_t *psegment, uint32_t slen, int minPlusCount, GWEN_SYNCIO *sio)
 {
   int plusCount=0;
   int lastWasEscape=0;
-  int segDone=0;
-  const uint8_t *p;
-  unsigned int count;
+  uint32_t idx;
 
-  p=psegment;
-  count=slen;
-  while (*p && !segDone && count--) {
-    int normalChar=1;
+  for (idx=0; idx<slen; idx++) {
+    uint8_t ch=psegment[idx];
+    int redact=0;
+    int segDone=0;
     int err;
 
-    err=0;
     if (lastWasEscape) {
       lastWasEscape=0;
-      normalChar=0;
+      if (plusCount>=minPlusCount)
+        redact=1;
     }
-    else {
-      if (*p=='?') {
-        lastWasEscape=1;
-      }
-      else {
-        if (*p=='\'')
-          segDone=1;
-        else if (*p=='+')
-          plusCount++;
-        lastWasEscape=0;
-      }
+    else if (ch=='?') {
+      lastWasEscape=1;
+      if (plusCount>=minPlusCount)
+        redact=1;
     }
-    if (plusCount>=3 && normalChar && *p!='+' && *p!='\'' && *p!=':')
+    else if (ch=='\'') {
+      segDone=1;
+    }
+    else if (ch=='+') {
+      plusCount++;
+    }
+    else if (ch!=':' && plusCount>=minPlusCount) {
+      redact=1;
+    }
+
+    if (redact)
       err=GWEN_SyncIo_WriteForced(sio, (const uint8_t *) "*", 1);
     else
-      err=GWEN_SyncIo_WriteForced(sio, p, 1);
+      err=GWEN_SyncIo_WriteForced(sio, &ch, 1);
     if (err<0) {
       DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", err);
       return err;
     }
-
-    p++;
-  } /* while */
+    if (segDone)
+      break;
+  }
 
   return 0;
 }
 
 
 
-int _anonHkpae(const uint8_t *psegment, unsigned int slen, GWEN_SYNCIO *sio)
+int _anonHnvsd(const uint8_t *psegment, uint32_t slen, GWEN_SYNCIO *sio, int depth)
 {
-  int plusCount=0;
-  int lastWasEscape=0;
-  int segDone=0;
-  const uint8_t *p;
-  unsigned int count;
+  uint32_t i=0;
+  int rv;
 
-  p=psegment;
-  count=slen;
-  while (*p && !segDone && count--) {
-    int normalChar=1;
-    int err;
+  while (i<slen && psegment[i]!='+')
+    i++;
+  if (i+1<slen && psegment[i]=='+' && psegment[i+1]=='@') {
+    uint32_t j=i+2;
+    uint32_t blen=0;
+    int hasDigit=0;
+    int overflow=0;
 
-    err=0;
-    if (lastWasEscape) {
-      lastWasEscape=0;
-      normalChar=0;
-    }
-    else {
-      if (*p=='?') {
-        lastWasEscape=1;
+    while (j<slen && psegment[j]>='0' && psegment[j]<='9') {
+      uint32_t digit=(uint32_t)(psegment[j]-'0');
+
+      if (blen>(AQFINTS_LOG_MAX_BIN_LEN-digit)/10U) {
+        overflow=1;
+        break;
       }
-      else {
-        if (*p=='\'')
-          segDone=1;
-        else if (*p=='+')
-          plusCount++;
-        lastWasEscape=0;
+      blen=(blen*10U)+digit;
+      hasDigit=1;
+      j++;
+    }
+    if (!overflow && hasDigit && j<slen && psegment[j]=='@') {
+      uint32_t payloadStart=j+1;
+
+      if (blen<=(slen-payloadStart)) {
+        rv=GWEN_SyncIo_WriteForced(sio, psegment, payloadStart);
+        if (rv<0)
+          return rv;
+        if (blen>0) {
+          if (depth<AQFINTS_LOG_MAX_HNVSD_DEPTH)
+            rv=_logRedactedBuffer(psegment+payloadStart, blen, sio, depth+1);
+          else
+            rv=_writeMaskedBytes(sio, blen);
+          if (rv<0)
+            return rv;
+        }
+        if (payloadStart+blen<slen) {
+          rv=GWEN_SyncIo_WriteForced(sio, psegment+payloadStart+blen, slen-(payloadStart+blen));
+          if (rv<0)
+            return rv;
+        }
+        return 0;
       }
     }
-    if (plusCount>=1 && normalChar && *p!='+' && *p!='\'' && *p!=':')
-      err=GWEN_SyncIo_WriteForced(sio, (const uint8_t *) "*", 1);
+  }
+
+  /* malformed HNVSD: fail closed by masking all payload bytes after '+' */
+  return _anonFields(psegment, slen, 1, sio);
+}
+
+
+
+int _logRedactedBuffer(const uint8_t *ptrLogData, uint32_t lenLogData, GWEN_SYNCIO *sio, int depth)
+{
+  const uint8_t *p=ptrLogData;
+  uint32_t bleft=lenLogData;
+  int rv;
+
+  while (bleft>0) {
+    uint32_t slen;
+
+    if (*p=='\'') {
+      rv=GWEN_SyncIo_WriteForced(sio, p, 1);
+      if (rv<0)
+        return rv;
+      p++;
+      bleft--;
+      continue;
+    }
+
+    slen=_findSegmentLen(p, bleft);
+    if (slen==0 || slen>bleft)
+      return GWEN_ERROR_BAD_DATA;
+
+    if (slen>=6 && strncasecmp((const char *) p, "HNSHA:", 6)==0)
+      rv=_anonFields(p, slen, 3, sio);
+    else if (slen>=6 && (strncasecmp((const char *) p, "HKPAE:", 6)==0 ||
+                         strncasecmp((const char *) p, "DKPAE:", 6)==0))
+      rv=_anonFields(p, slen, 1, sio);
+    else if (slen>=6 && strncasecmp((const char *) p, "HNVSD:", 6)==0)
+      rv=_anonHnvsd(p, slen, sio, depth);
     else
-      err=GWEN_SyncIo_WriteForced(sio, p, 1);
-    if (err<0) {
-      DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", err);
-      return err;
-    }
+      rv=GWEN_SyncIo_WriteForced(sio, p, slen);
+    if (rv<0)
+      return rv;
 
-    p++;
-  } /* while */
+    p+=slen;
+    bleft-=slen;
+  }
 
   return 0;
 }

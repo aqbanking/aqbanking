@@ -180,6 +180,7 @@ int AIO_OfxGroup_BUYSTOCK_EndSubGroup(AIO_OFX_GROUP *g, AIO_OFX_GROUP *sg)
     t=AIO_OfxGroup_INVBUY_TakeTransaction(sg);
     if (t) {
       DBG_INFO(AQBANKING_LOGDOMAIN, "Adding transaction");
+      AB_Transaction_free(xg->transaction);
       xg->transaction=t;
       /*TODO*/
     }

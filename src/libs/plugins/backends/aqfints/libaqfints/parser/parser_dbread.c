@@ -202,6 +202,10 @@ int readDeg(AQFINTS_ELEMENT *elementDefinition, AQFINTS_ELEMENT **pElementData, 
 
         /* empty element, and there is a maxnum, so these might be fillers */
         for (j=idx; j<maxNum; j++) {
+          if (elementData==NULL) {
+            DBG_ERROR(AQFINTS_PARSER_LOGDOMAIN, "Missing filler element %d (%d)", j+1, j-idx+1);
+            return GWEN_ERROR_BAD_DATA;
+          }
           DBG_INFO(AQFINTS_PARSER_LOGDOMAIN, "Skipping element %d (%d)", j+1, j-idx+1);
           if (AQFINTS_Element_Tree2_GetFirstChild(elementData)!=NULL) {
             DBG_ERROR(AQFINTS_PARSER_LOGDOMAIN, "Element %d (%d) is not expected to have sub elements", j, j-idx);
