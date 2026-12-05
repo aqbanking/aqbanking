@@ -342,6 +342,43 @@ static int _testHbciLogRedaction(void)
     }
   }
 
+  /* Case 6: Unanchored @200@ in text field before HNSHA must not suppress redaction */
+  {
+    const char *msg="HKCCS:3:1+ref+Order @200@ EUR'HNSHA:4:2+ref++MYPIN:MYTAN'";
+    rv=_runRedactorCase(msg, (unsigned int)strlen(msg), 1, out);
+    s=GWEN_Buffer_GetStart(out);
+    if (rv<0 || strstr(s, "MYPIN")!=NULL || strstr(s, "MYTAN")!=NULL ||
+        strstr(s, "Order @200@ EUR")==NULL) {
+      fprintf(stderr, "FAIL: unanchored @len@ bypassed HNSHA redaction: [%s]\n", s);
+      GWEN_Buffer_free(out);
+      return 1;
+    }
+  }
+
+  /* Case 7: Malformed HNVSD with trailing bytes after @0@ must fail closed */
+  {
+    const char *msg="HNVSD:999:1+@0@+HNSHA:4:2+ref++SECRET_PIN'";
+    rv=_runRedactorCase(msg, (unsigned int)strlen(msg), 1, out);
+    s=GWEN_Buffer_GetStart(out);
+    if (rv<0 || strstr(s, "SECRET_PIN")!=NULL || strstr(s, "REDACTED")==NULL) {
+      fprintf(stderr, "FAIL: malformed HNVSD trailing bytes leaked PIN: [%s]\n", s);
+      GWEN_Buffer_free(out);
+      return 1;
+    }
+  }
+
+  /* Case 8: Malformed HNVSD with prefix field before +@0@ must fail closed */
+  {
+    const char *msg="HNVSD:999:1+SECRET_PREFIX+@0@'";
+    rv=_runRedactorCase(msg, (unsigned int)strlen(msg), 1, out);
+    s=GWEN_Buffer_GetStart(out);
+    if (rv<0 || strstr(s, "SECRET_PREFIX")!=NULL || strstr(s, "REDACTED")==NULL) {
+      fprintf(stderr, "FAIL: malformed HNVSD prefix field leaked: [%s]\n", s);
+      GWEN_Buffer_free(out);
+      return 1;
+    }
+  }
+
   GWEN_Buffer_free(out);
   return 0;
 }

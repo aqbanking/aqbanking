@@ -1827,16 +1827,20 @@ int _writeRedactedLogData(const char *p, unsigned int bleft, int recurseHnvsd, i
         int foundBin=0;
 
         for (i=6; i<slen; i++) {
-          if (p[i]=='+' && i+1<slen && p[i+1]=='@') {
-            int brv=_parseBinLen(p+i+1, slen-(i+1), &hdrLen, &binLen);
-            if (brv==1) {
-              hdrOff=i+1;
-              foundBin=1;
+          if (p[i]=='+') {
+            if (i+1<slen && p[i+1]=='@') {
+              int brv=_parseBinLen(p+i+1, slen-(i+1), &hdrLen, &binLen);
+              if (brv==1) {
+                hdrOff=i+1;
+                foundBin=1;
+              }
             }
             break;
           }
         }
-        if (foundBin && hdrOff+hdrLen+binLen<=slen) {
+        if (foundBin && hdrOff+hdrLen+binLen<=slen &&
+            ((hdrOff+hdrLen+binLen==slen) ||
+             (hdrOff+hdrLen+binLen+1==slen && p[hdrOff+hdrLen+binLen]=='\''))) {
           unsigned int prefixLen=hdrOff+hdrLen;
           unsigned int suffixOff=prefixLen+binLen;
           unsigned int suffixLen=slen-suffixOff;
