@@ -96,16 +96,22 @@ int AIO_OfxGroup_Ignore_EndTag(AIO_OFX_GROUP *g, const char *tagName)
 
   /* should be a subtag */
   for (;;) {
+    GWEN_STRINGLISTENTRY *se;
     const char *s;
+    int matched;
 
-    s=GWEN_StringList_FirstString(xg->openTags);
-    if (!s)
+    se=GWEN_StringList_FirstEntry(xg->openTags);
+    if (!se)
       /* empty and it is not our name, so let tha caller try parents */
       break;
 
-    /* remove 1st open tag in any case */
-    GWEN_StringList_RemoveString(xg->openTags, s);
-    if (strcasecmp(s, tagName)==0)
+    s=GWEN_StringListEntry_Data(se);
+    /* compare before removing and freeing entry, avoiding both UAF and leaks */
+    matched=(s && strcasecmp(s, tagName)==0);
+    /* remove and free 1st open tag in any case */
+    GWEN_StringList_RemoveEntry(xg->openTags, se);
+    GWEN_StringListEntry_free(se);
+    if (matched)
       /* it was the one we wanted, stop here */
       break;
     /* otherwise this loop continues to remove all subtags until the
