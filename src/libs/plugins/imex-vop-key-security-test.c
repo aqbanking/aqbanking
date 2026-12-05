@@ -287,10 +287,18 @@ static int _testOfxMissingAccountAndLeaks(AB_BANKING *ab)
     "<MEMO>Buy</INVTRAN><SECID><UNIQUEID>12345<UNIQUEIDTYPE>CUSIP</SECID>"
     "<UNITS>2<UNITPRICE>10<TOTAL>-20</INVBUY><BUYTYPE>BUY</BUYSTOCK>"
     "</INVTRANLIST></INVSTMTRS></INVSTMTTRNRS></INVSTMTMSGSRSV1></OFX>";
+  static const char *ofxIgnoreNested=
+    "<OFX><FOO><BAR></BAR></FOO></OFX>";
+  static const char *ofxValidBankDates=
+    "<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>EUR"
+    "<BANKACCTFROM><BANKID>12345678<ACCTID>0000123456<ACCTTYPE>CHECKING</BANKACCTFROM>"
+    "<BANKTRANLIST><DTSTART>20260101<DTEND>20260131"
+    "<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20260101<TRNAMT>-10.00<FITID>1<NAME>Test</STMTTRN>"
+    "</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>";
   static const char *ofxValidInvAll=
     "<OFX><INVSTMTMSGSRSV1><INVSTMTTRNRS><INVSTMTRS><CURDEF>EUR"
     "<INVACCTFROM><BROKERID>BRK1<ACCTID>ACC1</INVACCTFROM>"
-    "<INVTRANLIST>"
+    "<INVTRANLIST><DTSTART>20260101<DTEND>20260131"
     "<BUYSTOCK><INVBUY><INVTRAN><FITID>1<DTTRADE>20260101<MEMO>Buy</INVTRAN>"
     "<SECID><UNIQUEID>12345<UNIQUEIDTYPE>CUSIP</SECID>"
     "<UNITS>2<UNITPRICE>10<TOTAL>-20</INVBUY><BUYTYPE>BUY</BUYSTOCK>"
@@ -310,6 +318,19 @@ static int _testOfxMissingAccountAndLeaks(AB_BANKING *ab)
   CHECK_EXPR(ie!=NULL);
   if (ie==NULL)
     return 1;
+
+  /* Nested unknown/ignored tags exercise AIO_OfxGroup_Ignore_EndTag without heap-use-after-free */
+  ctx=AB_ImExporterContext_new();
+  rv=_importWithBuffer(ie, (const uint8_t *)ofxIgnoreNested, (uint32_t)strlen(ofxIgnoreNested), ctx);
+  CHECK_EXPR(rv==0);
+  AB_ImExporterContext_free(ctx);
+
+  /* Valid bank statement with DTSTART/DTEND exercises BANKTRANLIST FreeData under LSan */
+  ctx=AB_ImExporterContext_new();
+  rv=_importWithBuffer(ie, (const uint8_t *)ofxValidBankDates, (uint32_t)strlen(ofxValidBankDates), ctx);
+  CHECK_EXPR(rv==0);
+  CHECK_EXPR(AB_ImExporterContext_GetFirstAccountInfo(ctx)!=NULL);
+  AB_ImExporterContext_free(ctx);
 
   ctx=AB_ImExporterContext_new();
   rv=_importWithBuffer(ie, (const uint8_t *)ofxNoAcctTran, (uint32_t)strlen(ofxNoAcctTran), ctx);
