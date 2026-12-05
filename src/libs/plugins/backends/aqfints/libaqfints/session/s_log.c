@@ -38,7 +38,7 @@
  */
 
 
-static uint32_t _findSegmentLen(const uint8_t *p, uint32_t bleft);
+static uint32_t _findSegmentLen(const uint8_t *p, uint32_t bleft, int *pHadError);
 static int _writeMaskedBytes(GWEN_SYNCIO *sio, uint32_t count);
 static int _anonFields(const uint8_t *psegment, uint32_t slen, int minPlusCount, GWEN_SYNCIO *sio);
 static int _anonHnvsd(const uint8_t *psegment, uint32_t slen, GWEN_SYNCIO *sio, int depth);
@@ -179,23 +179,29 @@ void AQFINTS_Session_LogMessage(AQFINTS_SESSION *sess,
 
 
 
-uint32_t _findSegmentLen(const uint8_t *p, uint32_t bleft)
+uint32_t _findSegmentLen(const uint8_t *p, uint32_t bleft, int *pHadError)
 {
   uint32_t i=0;
   int escaped=0;
+  int atElemStart=0;
+
+  if (pHadError)
+    *pHadError=0;
 
   while (i<bleft) {
     if (escaped) {
       escaped=0;
+      atElemStart=0;
       i++;
       continue;
     }
     if (p[i]=='?') {
       escaped=1;
+      atElemStart=0;
       i++;
       continue;
     }
-    if (p[i]=='@') {
+    if (p[i]=='@' && atElemStart) {
       uint32_t j=i+1;
       uint32_t blen=0;
       int hasDigit=0;
@@ -212,18 +218,30 @@ uint32_t _findSegmentLen(const uint8_t *p, uint32_t bleft)
         hasDigit=1;
         j++;
       }
-      if (!overflow && hasDigit && j<bleft && p[j]=='@') {
+      if (overflow) {
+        if (pHadError)
+          *pHadError=1;
+        return bleft;
+      }
+      if (hasDigit && j<bleft && p[j]=='@') {
         uint32_t payloadStart=j+1;
 
         if (blen<=(bleft-payloadStart)) {
           i=payloadStart+blen;
+          atElemStart=0;
           continue;
         }
+        if (pHadError)
+          *pHadError=1;
         return bleft;
       }
     }
     if (p[i]=='\'')
       return i+1;
+    if (p[i]=='+' || p[i]==':')
+      atElemStart=1;
+    else
+      atElemStart=0;
     i++;
   }
 
@@ -254,9 +272,10 @@ int _anonFields(const uint8_t *psegment, uint32_t slen, int minPlusCount, GWEN_S
 {
   int plusCount=0;
   int lastWasEscape=0;
-  uint32_t idx;
+  int atElemStart=0;
+  uint32_t idx=0;
 
-  for (idx=0; idx<slen; idx++) {
+  while (idx<slen) {
     uint8_t ch=psegment[idx];
     int redact=0;
     int segDone=0;
@@ -264,22 +283,75 @@ int _anonFields(const uint8_t *psegment, uint32_t slen, int minPlusCount, GWEN_S
 
     if (lastWasEscape) {
       lastWasEscape=0;
+      atElemStart=0;
+      if (plusCount>=minPlusCount)
+        redact=1;
+    }
+    else if (ch=='@' && atElemStart) {
+      uint32_t j=idx+1;
+      uint32_t blen=0;
+      int hasDigit=0;
+      int overflow=0;
+
+      while (j<slen && psegment[j]>='0' && psegment[j]<='9') {
+        uint32_t digit=(uint32_t)(psegment[j]-'0');
+
+        if (blen>(AQFINTS_LOG_MAX_BIN_LEN-digit)/10U) {
+          overflow=1;
+          break;
+        }
+        blen=(blen*10U)+digit;
+        hasDigit=1;
+        j++;
+      }
+      if (overflow) {
+        return _writeMaskedBytes(sio, slen-idx);
+      }
+      if (hasDigit && j<slen && psegment[j]=='@') {
+        uint32_t payloadStart=j+1;
+
+        if (blen<=(slen-payloadStart)) {
+          uint32_t total=(payloadStart-idx)+blen;
+
+          if (plusCount>=minPlusCount)
+            err=_writeMaskedBytes(sio, total);
+          else
+            err=GWEN_SyncIo_WriteForced(sio, psegment+idx, total);
+          if (err<0) {
+            DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", err);
+            return err;
+          }
+          idx+=total;
+          atElemStart=0;
+          continue;
+        }
+        return _writeMaskedBytes(sio, slen-idx);
+      }
+      atElemStart=0;
       if (plusCount>=minPlusCount)
         redact=1;
     }
     else if (ch=='?') {
       lastWasEscape=1;
+      atElemStart=0;
       if (plusCount>=minPlusCount)
         redact=1;
     }
     else if (ch=='\'') {
       segDone=1;
+      atElemStart=0;
     }
     else if (ch=='+') {
       plusCount++;
+      atElemStart=1;
     }
-    else if (ch!=':' && plusCount>=minPlusCount) {
-      redact=1;
+    else if (ch==':') {
+      atElemStart=1;
+    }
+    else {
+      atElemStart=0;
+      if (plusCount>=minPlusCount)
+        redact=1;
     }
 
     if (redact)
@@ -290,6 +362,7 @@ int _anonFields(const uint8_t *psegment, uint32_t slen, int minPlusCount, GWEN_S
       DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", err);
       return err;
     }
+    idx++;
     if (segDone)
       break;
   }
@@ -326,7 +399,9 @@ int _anonHnvsd(const uint8_t *psegment, uint32_t slen, GWEN_SYNCIO *sio, int dep
     if (!overflow && hasDigit && j<slen && psegment[j]=='@') {
       uint32_t payloadStart=j+1;
 
-      if (blen<=(slen-payloadStart)) {
+      if (blen<=(slen-payloadStart) &&
+          ((payloadStart+blen==slen) ||
+           (payloadStart+blen+1==slen && psegment[payloadStart+blen]=='\''))) {
         rv=GWEN_SyncIo_WriteForced(sio, psegment, payloadStart);
         if (rv<0)
           return rv;
@@ -339,7 +414,7 @@ int _anonHnvsd(const uint8_t *psegment, uint32_t slen, GWEN_SYNCIO *sio, int dep
             return rv;
         }
         if (payloadStart+blen<slen) {
-          rv=GWEN_SyncIo_WriteForced(sio, psegment+payloadStart+blen, slen-(payloadStart+blen));
+          rv=GWEN_SyncIo_WriteForced(sio, psegment+payloadStart+blen, 1);
           if (rv<0)
             return rv;
         }
@@ -362,6 +437,7 @@ int _logRedactedBuffer(const uint8_t *ptrLogData, uint32_t lenLogData, GWEN_SYNC
 
   while (bleft>0) {
     uint32_t slen;
+    int hadError=0;
 
     if (*p=='\'') {
       rv=GWEN_SyncIo_WriteForced(sio, p, 1);
@@ -372,7 +448,9 @@ int _logRedactedBuffer(const uint8_t *ptrLogData, uint32_t lenLogData, GWEN_SYNC
       continue;
     }
 
-    slen=_findSegmentLen(p, bleft);
+    slen=_findSegmentLen(p, bleft, &hadError);
+    if (hadError)
+      return _writeMaskedBytes(sio, bleft);
     if (slen==0 || slen>bleft)
       return GWEN_ERROR_BAD_DATA;
 

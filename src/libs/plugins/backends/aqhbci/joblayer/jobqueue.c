@@ -230,6 +230,8 @@ void AH_JobQueue_SetUsedTan(AH_JOBQUEUE *jq, const char *s)
 {
   assert(jq);
   assert(jq->usage);
+  if (s==jq->usedTan)
+    return;
   _freeSecretString(jq->usedTan);
   if (s)
     jq->usedTan=strdup(s);
@@ -243,6 +245,8 @@ void AH_JobQueue_SetUsedPin(AH_JOBQUEUE *jq, const char *s)
 {
   assert(jq);
   assert(jq->usage);
+  if (s==jq->usedPin)
+    return;
   _freeSecretString(jq->usedPin);
   if (s)
     jq->usedPin=strdup(s);

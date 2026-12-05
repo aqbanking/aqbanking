@@ -1444,6 +1444,8 @@ void AH_Job_SetUsedTan(AH_JOB *j, const char *s)
             j->name ? j->name : "(unnamed)", j->id,
             (j->usedTan)?"(set)":"(empty)",
             s?"(set)":"(empty)");
+  if (s==j->usedTan)
+    return;
   _freeSecretString(j->usedTan);
   if (s) {
     j->usedTan=strdup(s);
