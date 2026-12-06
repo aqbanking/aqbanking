@@ -260,7 +260,8 @@ void _unsplitInOutValue(GWEN_DB_NODE *dbT, int commaThousands, int commaDecimal)
     GWEN_DB_NODE *dbV;
 
     dbV=GWEN_DB_GetGroup(dbT, GWEN_PATH_FLAGS_NAMEMUSTEXIST, "valueIn");
-    tv=_valueFromDb(dbV, commaThousands, commaDecimal);
+    if (dbV)
+      tv=_valueFromDb(dbV, commaThousands, commaDecimal);
   }
   else {
     s=GWEN_DB_GetCharValue(dbT, "valueOut/value", 0, 0);
@@ -270,7 +271,7 @@ void _unsplitInOutValue(GWEN_DB_NODE *dbT, int commaThousands, int commaDecimal)
       dbV=GWEN_DB_GetGroup(dbT, GWEN_PATH_FLAGS_NAMEMUSTEXIST, "valueOut");
       if (dbV) {
         tv=_valueFromDb(dbV, commaThousands, commaDecimal);
-        if (!AB_Value_IsNegative(tv))
+        if (tv && !AB_Value_IsNegative(tv))
           /* outgoing but positive, negate */
           AB_Value_Negate(tv);
       }

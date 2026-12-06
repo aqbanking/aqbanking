@@ -374,9 +374,17 @@ void _readPinTanBpd(GWEN_DB_NODE *dbJob, AH_BPD *bpd, int protocolVersion)
       GWEN_DB_NODE *dbJob;
 
       jobName=GWEN_DB_GetCharValue(currJob, "job", 0, 0);
-      assert(jobName);
+      if (!jobName || !*jobName) {
+        DBG_WARN(AQHBCI_LOGDOMAIN, "Ignoring PIN/TAN BPD entry without job name");
+        currJob=GWEN_DB_FindNextGroup(currJob, "job");
+        continue;
+      }
       dbJob=GWEN_DB_GetGroup(bn, GWEN_DB_FLAGS_DEFAULT, jobName);
-      assert(dbJob);
+      if (dbJob==NULL) {
+        DBG_WARN(AQHBCI_LOGDOMAIN, "Could not create PIN/TAN BPD group for job \"%s\"", jobName);
+        currJob=GWEN_DB_FindNextGroup(currJob, "job");
+        continue;
+      }
       needTAN=strcasecmp(GWEN_DB_GetCharValue(currJob, "needTan", 0, "N"), "J")==0;
       GWEN_DB_SetIntValue(dbJob, GWEN_DB_FLAGS_OVERWRITE_VARS, "needTan", needTAN);
       currJob=GWEN_DB_FindNextGroup(currJob, "job");

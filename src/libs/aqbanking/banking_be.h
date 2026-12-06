@@ -253,7 +253,7 @@ AB_SWIFT_DESCR_LIST *AB_Banking_GetSwiftDescriptorsForImExporter(AB_BANKING *ab,
  * Append a log message to a log file for the given job id.
  * The file is created if it doesn't exist.
  */
-void AB_Banking_LogMsgForJobId(const AB_BANKING *ab, uint32_t jobId, const char *fmt, ...);
+void AB_Banking_LogMsgForJobId(const AB_BANKING *ab, uint32_t jobId, const char *fmt, ...) GWEN_FORMAT(printf, 3, 4);
 
 /**
  * Append small bits of information about a given transaction to buffer.

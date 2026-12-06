@@ -394,6 +394,11 @@ int _verifyInternal(GWEN_CRYPT_KEY *k,
       modLen=AH_MSGRXH_MAXKEYBUF;
       /* calculate real number of bits */
       rv=GWEN_Crypt_KeyRsa_GetModulus(k, modPtr, &modLen);
+      if (rv<0 || modLen==0 || modLen>AH_MSGRXH_MAXKEYBUF) {
+        DBG_ERROR(AQHBCI_LOGDOMAIN, "Could not read RSA modulus (%d, len=%u)", rv, modLen);
+        GWEN_Buffer_free(tbuf);
+        return (rv<0)?rv:GWEN_ERROR_GENERIC;
+      }
 
       nbits=modLen*8;
       while (modLen && *modPtr==0) {
@@ -517,8 +522,8 @@ GWEN_CRYPT_KEY *_verifyInitialSignKey(GWEN_CRYPT_TOKEN *ct,
 
       p=GWEN_DB_GetBinValue(dbKeyResponse, "key/modulus", 0, 0, 0, &bs);
 
-      if (!p || !bs) {
-        DBG_ERROR(AQHBCI_LOGDOMAIN, "No modulus");
+      if (!p || !bs || bs>AH_MSGRXH_MAXKEYBUF) {
+        DBG_ERROR(AQHBCI_LOGDOMAIN, "Missing or excessive modulus (%u)", bs);
         return NULL;
       }
       else {
@@ -526,25 +531,34 @@ GWEN_CRYPT_KEY *_verifyInitialSignKey(GWEN_CRYPT_TOKEN *ct,
          * key and verify that, if not, ask the user for the INI-Letter
          */
         const uint8_t *exponent;
-        unsigned int expLen;
+        unsigned int expLen=0;
         int msgKeyNum;
         int msgKeyVer;
         uint16_t sentModulusLength;
         int keySize;
 
         exponent=GWEN_DB_GetBinValue(dbKeyResponse, "key/exponent", 0, 0, 0, &expLen);
-        sentModulusLength=bs;
+        sentModulusLength=(uint16_t)bs;
         /* skip zero bytes if any */
         while (bs && *p==0) {
           p++;
           bs--;
+        }
+        if (bs==0) {
+          DBG_ERROR(AQHBCI_LOGDOMAIN, "Key modulus is all zeroes");
+          return NULL;
         }
 
         /* calculate key size in bytes */
         if (bs<=96)
           keySize=96;
         else {
-          keySize=bs;
+          keySize=(int)bs;
+        }
+
+        if (!exponent || expLen==0 || expLen>(unsigned int)keySize) {
+          DBG_ERROR(AQHBCI_LOGDOMAIN, "Missing or invalid exponent (%u, keySize=%d)", expLen, keySize);
+          return NULL;
         }
 
         s=GWEN_DB_GetCharValue(dbKeyResponse, "keyname/keytype", 0, "V");
@@ -553,16 +567,22 @@ GWEN_CRYPT_KEY *_verifyInitialSignKey(GWEN_CRYPT_TOKEN *ct,
 
         if (strcasecmp(s, "S")==0) {
           bpk=GWEN_Crypt_KeyRsa_fromModExp(keySize, p, bs, exponent, expLen);
+          if (bpk==NULL) {
+            DBG_ERROR(AQHBCI_LOGDOMAIN, "Could not create initial bank sign key");
+            return NULL;
+          }
           GWEN_Crypt_Key_SetKeyNumber(bpk, msgKeyNum);
           GWEN_Crypt_Key_SetKeyVersion(bpk, msgKeyVer);
           verified=AH_User_VerifyInitialKey(ct, ctx, user, bpk, sentModulusLength, "sign");
           if (verified==1) {
             GWEN_Crypt_KeyRsa_AddFlags(bpk, GWEN_CRYPT_KEYRSA_FLAGS_ISVERIFIED);
             AH_User_SetBankPubSignKey(user, bpk);
+            GWEN_Crypt_Key_free(bpk);
             /* reload */
             bpk=AH_User_GetBankPubSignKey(user);
           }
           else {
+            GWEN_Crypt_Key_free(bpk);
             return NULL;
           }
         }

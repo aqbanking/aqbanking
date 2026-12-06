@@ -143,9 +143,9 @@ int AH_Job_CheckSignature(AH_JOB *j, GWEN_DB_NODE *dbRsp)
       s=GWEN_DB_GetCharValue(dbSecurity, "signer", i, 0);
       if (!s)
         break;
-      if (*s=='!') {
+      if (*s=='!' || *s=='?') {
         DBG_ERROR(AQHBCI_LOGDOMAIN,
-                  "Invalid signature found, will not tolerate it");
+                  "Invalid or unverified signature found (%s), will not tolerate it", s);
         GWEN_Gui_ProgressLog(0,
                              GWEN_LoggerLevel_Error,
                              I18N("Invalid bank signature"));

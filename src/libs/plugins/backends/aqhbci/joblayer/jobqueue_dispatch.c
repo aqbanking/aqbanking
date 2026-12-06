@@ -30,6 +30,8 @@
  */
 
 
+static int _hasInvalidMessageSecurity(const AH_JOBQUEUE *jq, const AH_MSG *msg);
+static int _isSafeFinTsIdentifier(const char *s);
 static void _scanAllResultSegments(AH_JOBQUEUE *jq, GWEN_DB_NODE *db, uint32_t guiid);
 static GWEN_DB_NODE *_sampleSecuritySegments(AH_JOBQUEUE *jq, AH_MSG *msg, GWEN_DB_NODE *db);
 static void _removeAttachPoints(const AH_JOBQUEUE *jq);
@@ -61,6 +63,82 @@ static void _handleResult_3072(AH_JOBQUEUE *jq, GWEN_DB_NODE *dbResult, uint32_t
 
 
 
+int _hasInvalidMessageSecurity(const AH_JOBQUEUE *jq, const AH_MSG *msg)
+{
+  AB_USER *user;
+  uint32_t jqFlags;
+  const char *crypter;
+  const GWEN_STRINGLIST *signerList;
+  int hasValidSigner=0;
+
+  user=AH_JobQueue_GetUser(jq);
+  if (user==NULL || AH_User_GetCryptMode(user)==AH_CryptMode_Pintan)
+    return 0;
+
+  jqFlags=AH_JobQueue_GetFlags(jq);
+  crypter=AH_Msg_GetCrypterId(msg);
+  if (crypter && (*crypter=='!' || *crypter=='?')) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Rejecting message with invalid crypter [%s]", crypter);
+    return 1;
+  }
+  if ((jqFlags & AH_JOBQUEUE_FLAGS_CRYPT) && (crypter==NULL || *crypter=='\0')) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Rejecting unencrypted response to encrypted HBCI request");
+    return 1;
+  }
+
+  signerList=AH_Msg_GetSignerIdList(msg);
+  if (signerList) {
+    GWEN_STRINGLISTENTRY *se;
+
+    se=GWEN_StringList_FirstEntry(signerList);
+    while (se) {
+      const char *s=GWEN_StringListEntry_Data(se);
+
+      if (s && (*s=='!' || *s=='?')) {
+        DBG_ERROR(AQHBCI_LOGDOMAIN, "Rejecting message with invalid or unverified signature [%s]", s);
+        return 1;
+      }
+      if (s && *s!='\0')
+        hasValidSigner=1;
+      se=GWEN_StringListEntry_Next(se);
+    }
+  }
+
+  if ((jqFlags & AH_JOBQUEUE_FLAGS_SIGN) &&
+      !(AH_User_GetFlags(user) & AH_USER_FLAGS_BANK_DOESNT_SIGN) &&
+      !hasValidSigner) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Rejecting unsigned response to signed HBCI request");
+    return 1;
+  }
+
+  return 0;
+}
+
+
+
+int _isSafeFinTsIdentifier(const char *s)
+{
+  size_t len=0;
+  const unsigned char *p;
+
+  if (s==NULL || *s=='\0')
+    return 0;
+  if (strcmp(s, ".")==0 || strcmp(s, "..")==0)
+    return 0;
+  for (p=(const unsigned char *)s; *p; p++) {
+    len++;
+    if (len>128)
+      return 0;
+    if (*p<0x20 || *p==0x7f || *p=='/' || *p=='\\' || *p==':')
+      return 0;
+    if (p[0]=='.' && p[1]=='.')
+      return 0;
+  }
+  return 1;
+}
+
+
+
 int AH_JobQueue_DispatchMessage(AH_JOBQUEUE *jq, AH_MSG *msg, GWEN_DB_NODE *db)
 {
   GWEN_DB_NODE *dbSecurity;
@@ -75,6 +153,11 @@ int AH_JobQueue_DispatchMessage(AH_JOBQUEUE *jq, AH_MSG *msg, GWEN_DB_NODE *db)
   dlg=AH_Msg_GetDialog(msg);
   assert(dlg);
   guiid=0;
+
+  if (_hasInvalidMessageSecurity(jq, msg)) {
+    GWEN_Gui_ProgressLog(guiid, GWEN_LoggerLevel_Error, I18N("Invalid bank signature or encryption in response"));
+    return AB_ERROR_SECURITY;
+  }
 
   _removeAttachPoints(jq);
   _scanAllResultSegments(jq, db, guiid);
@@ -255,6 +338,12 @@ void _handleResult_3072(AH_JOBQUEUE *jq, GWEN_DB_NODE *dbResult, uint32_t guiid)
     sCustomerId=GWEN_DB_GetCharValue(dbResult, "param", 1, NULL);
     if (!(sCustomerId && *sCustomerId))
       sCustomerId=sUserId;
+    if (!_isSafeFinTsIdentifier(sUserId) || !_isSafeFinTsIdentifier(sCustomerId)) {
+      DBG_ERROR(AQHBCI_LOGDOMAIN, "Rejected unsafe USERID/CUSTOMERID in FinTS 3072 response");
+      GWEN_Gui_ProgressLog(guiid, GWEN_LoggerLevel_Error,
+                           I18N("Rejected unsafe USERID/CUSTOMERID change from bank"));
+      return;
+    }
     DBG_WARN(AQHBCI_LOGDOMAIN, "USERID/CUSTOMERID changed by bank");
     GWEN_Gui_ProgressLog(guiid, GWEN_LoggerLevel_Warning, "USERID/CUSTOMERID changed by bank");
     user=AH_JobQueue_GetUser(jq);
