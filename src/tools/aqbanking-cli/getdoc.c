@@ -84,7 +84,7 @@ int getDoc(AB_BANKING *ab, GWEN_DB_NODE *dbArgs, int argc, char **argv)
   /* load ctx file */
   ctxFile=GWEN_DB_GetCharValue(db, "ctxfile", 0, 0);
   rv=readContext(ctxFile, &ctx, 1);
-  if (rv<0) {
+  if (rv!=0 || ctx==NULL) {
     DBG_ERROR(0, "Error reading context (%d)", rv);
     AB_ImExporterContext_free(ctx);
     AB_Banking_Fini(ab);
