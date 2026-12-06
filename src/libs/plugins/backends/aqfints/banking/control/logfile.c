@@ -166,15 +166,24 @@ int _readLogFile(const char *fname, GWEN_DB_NODE *db)
   rv=GWEN_SyncIo_Connect(sio);
   if (rv<0) {
     DBG_ERROR(0, "Error opening file [%s] (%d)", fname, rv);
+    GWEN_SyncIo_free(sio);
     return rv;
   }
 
   /* create fast buffer around io layer */
   fb=GWEN_FastBuffer_new(1024, sio);
+  tbuf=GWEN_Buffer_new(0, 2048, 0, 1);
+  if (tbuf==NULL) {
+    GWEN_FastBuffer_free(fb);
+    GWEN_SyncIo_Disconnect(sio);
+    GWEN_SyncIo_free(sio);
+    return GWEN_ERROR_MEMORY_FULL;
+  }
 
   for (;;) {
     GWEN_DB_NODE *dbMsg;
     GWEN_DB_NODE *dbHeader;
+    int rawSize;
     unsigned int size;
 
     /* read header */
@@ -185,22 +194,34 @@ int _readLogFile(const char *fname, GWEN_DB_NODE *db)
                                   GWEN_DB_FLAGS_HTTP |
                                   GWEN_DB_FLAGS_UNTIL_EMPTY_LINE);
     if (rv<0) {
-      if (rv==GWEN_ERROR_EOF)
+      if (rv==GWEN_ERROR_EOF) {
+        GWEN_DB_Group_free(dbMsg);
         break;
+      }
       else {
         GWEN_DB_Group_free(dbMsg);
+        GWEN_Buffer_free(tbuf);
         GWEN_FastBuffer_free(fb);
         GWEN_SyncIo_Disconnect(sio);
         GWEN_SyncIo_free(sio);
         DBG_ERROR(0, "Error reading header from file [%s] (%d)", fname, rv);
-        GWEN_DB_Dump(db, 2);
         return rv;
       }
     }
 
     /* read body */
-    size=GWEN_DB_GetIntValue(dbHeader, "size", 0, 0);
-    tbuf=GWEN_Buffer_new(0, 2048, 0, 1);
+    rawSize=GWEN_DB_GetIntValue(dbHeader, "size", 0, 0);
+    if (rawSize<0 || rawSize>(64*1024*1024)) {
+      GWEN_DB_Group_free(dbMsg);
+      GWEN_Buffer_free(tbuf);
+      GWEN_FastBuffer_free(fb);
+      GWEN_SyncIo_Disconnect(sio);
+      GWEN_SyncIo_free(sio);
+      DBG_ERROR(0, "Invalid message size (%d) in log file [%s]", rawSize, fname);
+      return GWEN_ERROR_BAD_DATA;
+    }
+    size=(unsigned int)rawSize;
+    GWEN_Buffer_Reset(tbuf);
     while (size) {
       unsigned int lsize;
       uint8_t buffer[1024];
@@ -212,6 +233,7 @@ int _readLogFile(const char *fname, GWEN_DB_NODE *db)
       GWEN_FASTBUFFER_READFORCED(fb, rv, buffer, lsize);
       if (rv<0) {
         GWEN_DB_Group_free(dbMsg);
+        GWEN_Buffer_free(tbuf);
         GWEN_FastBuffer_free(fb);
         GWEN_SyncIo_Disconnect(sio);
         GWEN_SyncIo_free(sio);
@@ -220,7 +242,7 @@ int _readLogFile(const char *fname, GWEN_DB_NODE *db)
       }
       GWEN_Buffer_AppendBytes(tbuf, (const char *)buffer, lsize);
       size-=lsize;
-    } // while
+    } /* while */
 
     GWEN_DB_SetBinValue(dbMsg, GWEN_DB_FLAGS_OVERWRITE_VARS, "body",
                         GWEN_Buffer_GetStart(tbuf),
@@ -273,8 +295,9 @@ int parseMessages(AB_PROVIDER *pro, GWEN_DB_NODE *dbMessages, int doListSegments
       rv=AQFINTS_Parser_ReadIntoSegmentList(parser, segmentList, p, len);
       if (rv<0) {
         DBG_ERROR(AQFINTS_LOGDOMAIN, "Error reading HBCI message into segment list (%d)", rv);
-        //AQFINTS_Parser_DumpDefinitions(parser, 2);
+        /* AQFINTS_Parser_DumpDefinitions(parser, 2); */
         AQFINTS_Segment_List_free(segmentList);
+        GWEN_Buffer_free(bufSegmentList);
         AQFINTS_Parser_free(parser);
         return rv;
       }
@@ -282,8 +305,9 @@ int parseMessages(AB_PROVIDER *pro, GWEN_DB_NODE *dbMessages, int doListSegments
       rv=AQFINTS_Parser_ReadSegmentListToDb(parser, segmentList);
       if (rv<0) {
         DBG_INFO(AQFINTS_LOGDOMAIN, "Error reading DB data for segment list (%d)", rv);
-        //AQFINTS_Parser_DumpDefinitions(parser, 2);
+        /* AQFINTS_Parser_DumpDefinitions(parser, 2); */
         AQFINTS_Segment_List_free(segmentList);
+        GWEN_Buffer_free(bufSegmentList);
         AQFINTS_Parser_free(parser);
         return rv;
       }
@@ -292,8 +316,9 @@ int parseMessages(AB_PROVIDER *pro, GWEN_DB_NODE *dbMessages, int doListSegments
         rv=dumpSegmentListToDb(segmentList, dbHeader, sioDb);
         if (rv<0) {
           DBG_ERROR(AQFINTS_LOGDOMAIN, "Error writing DB data for segment list (%d)", rv);
-          //AQFINTS_Parser_DumpDefinitions(parser, 2);
+          /* AQFINTS_Parser_DumpDefinitions(parser, 2); */
           AQFINTS_Segment_List_free(segmentList);
+          GWEN_Buffer_free(bufSegmentList);
           AQFINTS_Parser_free(parser);
           return rv;
         }
@@ -303,8 +328,9 @@ int parseMessages(AB_PROVIDER *pro, GWEN_DB_NODE *dbMessages, int doListSegments
         rv=listSegments(segmentList, dbHeader, bufSegmentList);
         if (rv<0) {
           DBG_ERROR(AQFINTS_LOGDOMAIN, "Error listing segment list (%d)", rv);
-          //AQFINTS_Parser_DumpDefinitions(parser, 2);
+          /* AQFINTS_Parser_DumpDefinitions(parser, 2); */
           AQFINTS_Segment_List_free(segmentList);
+          GWEN_Buffer_free(bufSegmentList);
           AQFINTS_Parser_free(parser);
           return rv;
         }

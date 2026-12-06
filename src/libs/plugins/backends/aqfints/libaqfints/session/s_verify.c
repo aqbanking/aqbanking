@@ -159,6 +159,10 @@ int _verifyMessage(AQFINTS_SESSION *sess,
 
   /* setup key name */
   keyDescr=AQFINTS_Session_ReadKeyDescrFromDbHead(dbSigHead);
+  if (keyDescr==NULL) {
+    DBG_ERROR(AQFINTS_LOGDOMAIN, "Missing or invalid key descriptor in signature head");
+    return GWEN_ERROR_BAD_DATA;
+  }
   s=GWEN_DB_GetCharValue(dbSigTail, "pin", 0, NULL);
   AQFINTS_KeyDescr_SetPin(keyDescr, s);
   s=GWEN_DB_GetCharValue(dbSigTail, "tan", 0, NULL);

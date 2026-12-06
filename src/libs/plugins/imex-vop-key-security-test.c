@@ -13,11 +13,22 @@
 #include <aqbanking/backendsupport/imexporter_be.h>
 #include <aqbanking/types/imexporter_context.h>
 #include <aqbanking/types/imexporter_accountinfo.h>
+#include <aqbanking/types/balance.h>
 #include <aqbanking/types/transaction.h>
 
+#ifdef AQBANKING_WITH_PLUGIN_IMEXPORTER_CAMT
+# include "imexporters/camt/camt.h"
+#endif
 #include "imexporters/eri2/eri2.h"
 #include "imexporters/ofx/ofx.h"
 #include "imexporters/q43/q43.h"
+
+#ifdef AQBANKING_WITH_PLUGIN_BACKEND_AQFINTS
+# include "libaqfints/transport/transport.h"
+# include "libaqfints/session/session.h"
+# include "libaqfints/service/bpd/bpd_read.h"
+# include "libaqfints/service/upd/upd_read.h"
+#endif
 
 #include "aqhbci/admjobs/vop_result.h"
 #include "aqhbci/joblayer/jobqueue_l.h"
@@ -568,6 +579,184 @@ static int _testJobQueueSecretWipe(void)
 }
 
 
+static int _testCheckIbanNullSafety(void)
+{
+  CHECK_EXPR(AB_Banking_CheckIban(NULL)!=0);
+  CHECK_EXPR(AB_Banking_CheckIban("")!=0);
+  CHECK_EXPR(AB_Banking_CheckIban("DE89370400440532013000")==0);
+  return 0;
+}
+
+
+static int _testCamt52BalanceSign(AB_BANKING *ab)
+{
+#ifdef AQBANKING_WITH_PLUGIN_IMEXPORTER_CAMT
+  static const char *camtXml=
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+    "<Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:camt.052.001.02\">"
+    "<BkToCstmrAcctRpt><Rpt>"
+    "<Acct><Id><IBAN>DE89370400440532013000</IBAN></Id><Ccy>EUR</Ccy></Acct>"
+    "<Bal><Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp>"
+    "<Amt Ccy=\"EUR\">100.00</Amt><CdtDbtInd>CRDT</CdtDbtInd>"
+    "<Dt><Dt>2026-01-15</Dt></Dt></Bal>"
+    "<Bal><Tp><CdOrPrtry><Cd>CLAV</Cd></CdOrPrtry></Tp>"
+    "<Amt Ccy=\"EUR\">50.00</Amt><CdtDbtInd>DBIT</CdtDbtInd>"
+    "<Dt><Dt>2026-01-15</Dt></Dt></Bal>"
+    "</Rpt></BkToCstmrAcctRpt></Document>\n";
+  AB_IMEXPORTER *ie;
+  AB_IMEXPORTER_CONTEXT *ctx;
+  AB_IMEXPORTER_ACCOUNTINFO *ai;
+  AB_BALANCE_LIST *bl;
+  AB_BALANCE *balBooked;
+  AB_BALANCE *balDisp;
+  int rv;
+
+  ie=AB_ImExporterCAMT_new(ab);
+  CHECK_EXPR(ie!=NULL);
+  if (ie==NULL)
+    return 1;
+
+  ctx=AB_ImExporterContext_new();
+  rv=_importWithBuffer(ie, (const uint8_t *)camtXml, (uint32_t)strlen(camtXml), ctx);
+  CHECK_EXPR(rv==0);
+  ai=AB_ImExporterContext_GetFirstAccountInfo(ctx);
+  CHECK_EXPR(ai!=NULL);
+  if (ai!=NULL) {
+    bl=AB_ImExporterAccountInfo_GetBalanceList(ai);
+    CHECK_EXPR(bl!=NULL);
+    if (bl!=NULL) {
+      balBooked=AB_Balance_List_GetLatestByType(bl, AB_Balance_TypeBooked);
+      balDisp=AB_Balance_List_GetLatestByType(bl, AB_Balance_TypeDisposable);
+      CHECK_EXPR(balBooked!=NULL && AB_Balance_GetValue(balBooked)!=NULL);
+      CHECK_EXPR(balDisp!=NULL && AB_Balance_GetValue(balDisp)!=NULL);
+      if (balBooked!=NULL && AB_Balance_GetValue(balBooked)!=NULL) {
+        CHECK_EXPR(AB_Value_IsNegative(AB_Balance_GetValue(balBooked))==0);
+        CHECK_EXPR(AB_Value_IsZero(AB_Balance_GetValue(balBooked))==0);
+      }
+      if (balDisp!=NULL && AB_Balance_GetValue(balDisp)!=NULL) {
+        CHECK_EXPR(AB_Value_IsNegative(AB_Balance_GetValue(balDisp))!=0);
+      }
+    }
+  }
+  AB_ImExporterContext_free(ctx);
+  AB_ImExporter_free(ie);
+#else
+  (void)ab;
+#endif
+  return 0;
+}
+
+
+#ifdef AQBANKING_WITH_PLUGIN_BACKEND_AQFINTS
+static int _testAqFintsRealModules(void)
+{
+  /* 1. Transport DetermineMessageSize strict bounds & overflow checks */
+  CHECK_EXPR(AQFINTS_Transport_DetermineMessageSize(NULL)==GWEN_ERROR_BAD_DATA);
+  CHECK_EXPR(AQFINTS_Transport_DetermineMessageSize("HNHBK:1:3")==GWEN_ERROR_BAD_DATA);
+  CHECK_EXPR(AQFINTS_Transport_DetermineMessageSize("HNHBK:1:3++300")==GWEN_ERROR_BAD_DATA);
+  CHECK_EXPR(AQFINTS_Transport_DetermineMessageSize("HNHBK:1:3+-5+300")==GWEN_ERROR_BAD_DATA);
+  CHECK_EXPR(AQFINTS_Transport_DetermineMessageSize("HNHBK:1:3+123abc+300")==GWEN_ERROR_BAD_DATA);
+  CHECK_EXPR(AQFINTS_Transport_DetermineMessageSize("HNHBK:1:3+000000000000+300")==GWEN_ERROR_BAD_DATA);
+  CHECK_EXPR(AQFINTS_Transport_DetermineMessageSize("HNHBK:1:3+999999999999+300")==GWEN_ERROR_BAD_DATA);
+  CHECK_EXPR(AQFINTS_Transport_DetermineMessageSize("HNHBK:1:3+000000000123+300")==123);
+
+  /* 2. Session SampleAllowedTanMethods zero-capacity guard */
+  {
+    AQFINTS_SEGMENT_LIST *segList;
+    int sentinel[1]={ 42 };
+
+    segList=AQFINTS_Segment_List_new();
+    CHECK_EXPR(AQFINTS_Session_SampleAllowedTanMethods(NULL, 0, segList)==0);
+    CHECK_EXPR(AQFINTS_Session_SampleAllowedTanMethods(sentinel, 0, segList)==0);
+    CHECK_EXPR(sentinel[0]==42);
+    AQFINTS_Segment_List_free(segList);
+  }
+
+  /* 3. BPD _readSecurityProfiles iterates all secProfile sibling groups */
+  {
+    AQFINTS_SEGMENT_LIST *segList;
+    AQFINTS_SEGMENT *segBank;
+    GWEN_DB_NODE *dbBank;
+    AQFINTS_SEGMENT *seg;
+    GWEN_DB_NODE *dbSeg;
+    GWEN_DB_NODE *dbProf1;
+    GWEN_DB_NODE *dbProf2;
+    AQFINTS_BPD *bpd;
+    AQFINTS_BPD_SECPROFILE_LIST *profList;
+
+    segList=AQFINTS_Segment_List_new();
+    segBank=AQFINTS_Segment_new();
+    AQFINTS_Segment_SetCode(segBank, "HIBPA");
+    AQFINTS_Segment_SetSegmentVersion(segBank, 3);
+    dbBank=GWEN_DB_Group_new("HIBPA");
+    GWEN_DB_SetIntValue(dbBank, GWEN_DB_FLAGS_DEFAULT, "country", 280);
+    GWEN_DB_SetCharValue(dbBank, GWEN_DB_FLAGS_DEFAULT, "bankCode", "10000000");
+    GWEN_DB_SetCharValue(dbBank, GWEN_DB_FLAGS_DEFAULT, "name", "TestBank");
+    AQFINTS_Segment_SetDbData(segBank, dbBank);
+    AQFINTS_Segment_List_Add(segBank, segList);
+
+    seg=AQFINTS_Segment_new();
+    AQFINTS_Segment_SetCode(seg, "HISHV");
+    AQFINTS_Segment_SetSegmentVersion(seg, 3);
+    dbSeg=GWEN_DB_Group_new("HISHV");
+
+    dbProf1=GWEN_DB_Group_new("secProfile");
+    GWEN_DB_SetCharValue(dbProf1, GWEN_DB_FLAGS_DEFAULT, "code", "PIN");
+    GWEN_DB_SetIntValue(dbProf1, GWEN_DB_FLAGS_DEFAULT, "versions", 1);
+    GWEN_DB_SetIntValue(dbProf1, GWEN_DB_FLAGS_DEFAULT, "versions", 2);
+    GWEN_DB_AddGroup(dbSeg, dbProf1);
+
+    dbProf2=GWEN_DB_Group_new("secProfile");
+    GWEN_DB_SetCharValue(dbProf2, GWEN_DB_FLAGS_DEFAULT, "code", "RDH");
+    GWEN_DB_SetIntValue(dbProf2, GWEN_DB_FLAGS_DEFAULT, "versions", 10);
+    GWEN_DB_AddGroup(dbSeg, dbProf2);
+
+    AQFINTS_Segment_SetDbData(seg, dbSeg);
+    AQFINTS_Segment_List_Add(seg, segList);
+
+    bpd=AQFINTS_Bpd_SampleBpdFromSegmentList(NULL, segList, 0);
+    CHECK_EXPR(bpd!=NULL);
+    if (bpd!=NULL) {
+      profList=AQFINTS_Bpd_GetSecurityProfiles(bpd);
+      CHECK_EXPR(profList!=NULL && AQFINTS_BpdSecProfile_List_GetCount(profList)==2);
+      AQFINTS_Bpd_free(bpd);
+    }
+    AQFINTS_Segment_List_free(segList);
+  }
+
+  /* 4. UPD ReadAccountData must not abort/crash on invalid limit values */
+  {
+    GWEN_DB_NODE *dbAcc;
+    GWEN_DB_NODE *dbLim;
+    GWEN_DB_NODE *dbBtg;
+    GWEN_DB_NODE *dbJob;
+    AQFINTS_ACCOUNTDATA *ad;
+
+    dbAcc=GWEN_DB_Group_new("HIUPD");
+    GWEN_DB_SetCharValue(dbAcc, GWEN_DB_FLAGS_DEFAULT, "iban", "DE89370400440532013000");
+    dbLim=GWEN_DB_GetGroup(dbAcc, GWEN_DB_FLAGS_DEFAULT, "limit");
+    GWEN_DB_SetCharValue(dbLim, GWEN_DB_FLAGS_DEFAULT, "type", "E");
+    dbBtg=GWEN_DB_GetGroup(dbAcc, GWEN_DB_FLAGS_DEFAULT, "btg");
+    GWEN_DB_SetCharValue(dbBtg, GWEN_DB_FLAGS_DEFAULT, "value", "not-a-valid-number");
+    GWEN_DB_SetCharValue(dbBtg, GWEN_DB_FLAGS_DEFAULT, "currency", "EUR");
+    dbJob=GWEN_DB_Group_new("updjob");
+    GWEN_DB_SetCharValue(dbJob, GWEN_DB_FLAGS_DEFAULT, "job", "HKCCS");
+    GWEN_DB_SetCharValue(dbJob, GWEN_DB_FLAGS_DEFAULT, "limitValue", "bad-limit");
+    GWEN_DB_SetCharValue(dbJob, GWEN_DB_FLAGS_DEFAULT, "limitCurrency", "EUR");
+    GWEN_DB_AddGroup(dbAcc, dbJob);
+
+    ad=AQFINTS_Upd_ReadAccountData(dbAcc);
+    CHECK_EXPR(ad!=NULL);
+    if (ad!=NULL)
+      AQFINTS_AccountData_free(ad);
+    GWEN_DB_Group_free(dbAcc);
+  }
+
+  return 0;
+}
+#endif
+
+
 int main(int argc, char **argv)
 {
   GWEN_GUI *gui;
@@ -603,6 +792,11 @@ int main(int argc, char **argv)
     _testEri2StackBofAndSafety(ab, tmpRoot);
     _testOpenHbci1Dispatch(ab);
     _testJobQueueSecretWipe();
+    _testCheckIbanNullSafety();
+    _testCamt52BalanceSign(ab);
+#ifdef AQBANKING_WITH_PLUGIN_BACKEND_AQFINTS
+    _testAqFintsRealModules();
+#endif
     AB_Banking_Fini(ab);
     AB_Banking_free(ab);
   }

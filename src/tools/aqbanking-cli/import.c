@@ -170,11 +170,11 @@ int import(AB_BANKING *ab, GWEN_DB_NODE *dbArgs, int argc, char **argv)
 
   /* write context */
   rv=writeContext(ctxFile, ctx);
-  if (rv<0) {
+  AB_ImExporterContext_free(ctx);
+  if (rv!=0) {
     AB_Banking_Fini(ab);
     return 4;
   }
-  AB_ImExporterContext_free(ctx);
 
   /* that's is */
   rv=AB_Banking_Fini(ab);

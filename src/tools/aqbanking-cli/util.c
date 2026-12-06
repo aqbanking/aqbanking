@@ -454,7 +454,6 @@ AB_ACCOUNT_SPEC_LIST *getSelectedAccounts(AB_BANKING *ab, GWEN_DB_NODE *db)
   uint32_t uniqueAccountId;
   int rv;
 
-  asl=AB_AccountSpec_List_new();
   uniqueAccountId=(uint32_t) GWEN_DB_GetIntValue(db, "uniqueAccountId", 0, 0);
   if (uniqueAccountId) {
     AB_ACCOUNT_SPEC *as=NULL;
@@ -463,9 +462,9 @@ AB_ACCOUNT_SPEC_LIST *getSelectedAccounts(AB_BANKING *ab, GWEN_DB_NODE *db)
     rv=AB_Banking_GetAccountSpecByUniqueId(ab, uniqueAccountId, &as);
     if (rv<0) {
       DBG_ERROR(0, "Could not load account spec %lu (%d)", (unsigned long int) uniqueAccountId, rv);
-      AB_AccountSpec_List_free(asl);
       return NULL;
     }
+    asl=AB_AccountSpec_List_new();
     AB_AccountSpec_List_Add(as, asl);
   }
   else {
@@ -735,11 +734,11 @@ int checkTransactionIbans(const AB_TRANSACTION *t)
 
 #if 0
   rBIC=AB_Transaction_GetRemoteBic(t);
+#endif
   if (!rIBAN || !(*rIBAN)) {
     fprintf(stderr, "Missing remote IBAN\n");
     return 1;
   }
-#endif
 
   rv=AB_Banking_CheckIban(rIBAN);
   if (rv != 0) {
@@ -835,7 +834,7 @@ int addTransactionToContextFile(const AB_TRANSACTION *t, const char *ctxFile)
 
   /* load ctx file */
   rv=readContext(ctxFile, &ctx, 0);
-  if (rv<0) {
+  if (rv!=0 || ctx==NULL) {
     DBG_ERROR(0, "Error reading context (%d)", rv);
     return 4;
   }
@@ -846,7 +845,7 @@ int addTransactionToContextFile(const AB_TRANSACTION *t, const char *ctxFile)
   /* write result back */
   rv=writeContext(ctxFile, ctx);
   AB_ImExporterContext_free(ctx);
-  if (rv<0) {
+  if (rv!=0) {
     DBG_ERROR(0, "Error writing context file (%d)", rv);
     return 4;
   }
@@ -878,7 +877,7 @@ int execBankingJobs(AB_BANKING *ab, AB_TRANSACTION_LIST2 *tList, const char *ctx
   /* write result */
   rv=writeContext(ctxFile, ctx);
   AB_ImExporterContext_free(ctx);
-  if (rv<0) {
+  if (rv!=0) {
     DBG_ERROR(0, "Error writing context file (%d)", rv);
     if (rvExec==0)
       return 4;
@@ -937,7 +936,7 @@ int writeJobsAsContextFile(AB_TRANSACTION_LIST2 *tList, const char *ctxFile)
   /* write result */
   rv=writeContext(ctxFile, ctx);
   AB_ImExporterContext_free(ctx);
-  if (rv<0) {
+  if (rv!=0) {
     DBG_ERROR(0, "Error writing context file (%d)", rv);
     return 4;
   }

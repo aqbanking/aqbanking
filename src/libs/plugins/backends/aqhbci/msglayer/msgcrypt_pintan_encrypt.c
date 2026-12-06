@@ -35,6 +35,24 @@
  */
 
 
+static void _wipePinTanBuffer(GWEN_BUFFER *buf)
+{
+  if (buf!=NULL) {
+    char *s=GWEN_Buffer_GetStart(buf);
+    uint32_t used=GWEN_Buffer_GetUsedBytes(buf);
+
+    if (s!=NULL && used>0) {
+      volatile unsigned char *p=(volatile unsigned char *)s;
+
+      while (used--)
+        *p++=0;
+    }
+    GWEN_Buffer_OverwriteContent(buf, 0);
+  }
+}
+
+
+
 int AH_Msg_EncryptPinTan(AH_MSG *hmsg)
 {
   AH_HBCI *h;
@@ -99,6 +117,7 @@ int AH_Msg_EncryptPinTan(AH_MSG *hmsg)
   rv=AH_Msg_GenerateAndAddSegment(e, "CryptData", cfg, hbuf);
   if (rv<0) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+    _wipePinTanBuffer(hbuf);
     GWEN_Buffer_free(hbuf);
     GWEN_DB_Group_free(cfg);
     return GWEN_ERROR_INTERNAL;
@@ -106,6 +125,7 @@ int AH_Msg_EncryptPinTan(AH_MSG *hmsg)
   GWEN_DB_Group_free(cfg);
 
   /* replace existing buffer by encrypted one */
+  _wipePinTanBuffer(hmsg->buffer);
   GWEN_Buffer_free(hmsg->buffer);
   hmsg->buffer=hbuf;
 

@@ -89,7 +89,7 @@ int AQFINTS_Session_GetAnonBpd(AQFINTS_SESSION *sess, const char *bankCode, AQFI
   if (bpd==NULL) {
     DBG_ERROR(AQFINTS_LOGDOMAIN, "No BPD extracted");
     GWEN_Buffer_free(destBuffer);
-    return rv;
+    return GWEN_ERROR_BAD_DATA;
   }
 
   GWEN_Buffer_free(destBuffer);
