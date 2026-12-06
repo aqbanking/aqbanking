@@ -509,7 +509,8 @@ int transportReallyReceiveMessage(AQFINTS_TRANSPORT *trans, GWEN_BUFFER *buffer)
   }
 
   /* optionally decode BASE64 encoded message */
-  if (strstr(GWEN_Buffer_GetStart(tbuf), "HNHBK:")==NULL) {
+  if (GWEN_Buffer_GetUsedBytes(tbuf)<6 ||
+      strncmp(GWEN_Buffer_GetStart(tbuf), "HNHBK:", 6)!=0) {
     GWEN_BUFFER *bbuf;
     uint32_t tlen;
 
@@ -524,8 +525,6 @@ int transportReallyReceiveMessage(AQFINTS_TRANSPORT *trans, GWEN_BUFFER *buffer)
                           bbuf);
     if (rv) {
       DBG_INFO(AQFINTS_LOGDOMAIN, "Could not decode BASE64 message (%d)", rv);
-      /* for debugging purposes */
-      GWEN_Buffer_Dump(tbuf, 2);
       GWEN_Gui_ProgressLog(0,
                            GWEN_LoggerLevel_Error,
                            I18N("Could not BASE64-decode the message"));
@@ -538,13 +537,12 @@ int transportReallyReceiveMessage(AQFINTS_TRANSPORT *trans, GWEN_BUFFER *buffer)
   }
 
   /* check message for HBCI message */
-  if (strstr(GWEN_Buffer_GetStart(tbuf), "HNHBK:")==NULL) {
+  if (GWEN_Buffer_GetUsedBytes(tbuf)<6 ||
+      strncmp(GWEN_Buffer_GetStart(tbuf), "HNHBK:", 6)!=0) {
     DBG_INFO(AQFINTS_LOGDOMAIN, "Received message is not HBCI");
     GWEN_Gui_ProgressLog(0,
                          GWEN_LoggerLevel_Error,
                          I18N("Received message is not HBCI"));
-    /* for debugging purposes */
-    GWEN_Buffer_Dump(tbuf, 2);
     GWEN_Buffer_free(tbuf);
     return GWEN_ERROR_BAD_DATA;
   }
@@ -559,8 +557,6 @@ int transportReallyReceiveMessage(AQFINTS_TRANSPORT *trans, GWEN_BUFFER *buffer)
     GWEN_Gui_ProgressLog(0,
                          GWEN_LoggerLevel_Error,
                          I18N("Unparsable message received"));
-    /* for debugging purposes */
-    GWEN_Buffer_Dump(tbuf, 2);
     GWEN_Buffer_free(tbuf);
     return GWEN_ERROR_BAD_DATA;
   }
@@ -569,8 +565,6 @@ int transportReallyReceiveMessage(AQFINTS_TRANSPORT *trans, GWEN_BUFFER *buffer)
   if (GWEN_Buffer_GetUsedBytes(tbuf)<(uint32_t)msgSize) {
     DBG_ERROR(AQFINTS_LOGDOMAIN, "Bad message size (%d<%d)",
               GWEN_Buffer_GetUsedBytes(tbuf), msgSize);
-    /* for debugging purposes */
-    GWEN_Buffer_Dump(tbuf, 2);
     GWEN_Buffer_free(tbuf);
     GWEN_Gui_ProgressLog(0,
                          GWEN_LoggerLevel_Error,
