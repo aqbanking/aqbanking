@@ -266,7 +266,7 @@ int AH_Provider_CreateKeys(AB_PROVIDER *pro, AB_USER *u, int nounmount)
     DBG_ERROR(AQHBCI_LOGDOMAIN,
               "Could not get KeyInfo for newly created key %d", keyId);
     GWEN_Crypt_CryptAlgo_free(algo);
-    return rv;
+    return GWEN_ERROR_NOT_FOUND;
   }
   ki=GWEN_Crypt_Token_KeyInfo_dup(oki);
   if (rdhType>1)
@@ -315,7 +315,7 @@ int AH_Provider_CreateKeys(AB_PROVIDER *pro, AB_USER *u, int nounmount)
     DBG_ERROR(AQHBCI_LOGDOMAIN,
               "Could not get KeyInfo for newly created key %d", keyId);
     GWEN_Crypt_CryptAlgo_free(algo);
-    return rv;
+    return GWEN_ERROR_NOT_FOUND;
   }
   ki=GWEN_Crypt_Token_KeyInfo_dup(oki);
   if (rdhType>1)
@@ -362,7 +362,7 @@ int AH_Provider_CreateKeys(AB_PROVIDER *pro, AB_USER *u, int nounmount)
       DBG_ERROR(AQHBCI_LOGDOMAIN,
                 "Could not get KeyInfo for newly created key %d", keyId);
       GWEN_Crypt_CryptAlgo_free(algo);
-      return rv;
+      return GWEN_ERROR_NOT_FOUND;
     }
     ki=GWEN_Crypt_Token_KeyInfo_dup(oki);
     if (rdhType>1)

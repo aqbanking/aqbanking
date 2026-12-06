@@ -85,6 +85,24 @@ static int _prepareCryptSeg(AQFINTS_SESSION *sess,
 
 
 
+static void _wipeSecretBuffer(GWEN_BUFFER *buf)
+{
+  if (buf!=NULL) {
+    char *s=GWEN_Buffer_GetStart(buf);
+    uint32_t used=GWEN_Buffer_GetUsedBytes(buf);
+
+    if (s!=NULL && used>0) {
+      volatile unsigned char *p=(volatile unsigned char *)s;
+
+      while (used--)
+        *p++=0;
+    }
+    GWEN_Buffer_OverwriteContent(buf, 0);
+  }
+}
+
+
+
 int AQFINTS_Session_EncryptMessageHbci(AQFINTS_SESSION *sess, AQFINTS_MESSAGE *message)
 {
   AQFINTS_SEGMENT *segCryptHead;
@@ -149,9 +167,11 @@ int AQFINTS_Session_EncryptMessageHbci(AQFINTS_SESSION *sess, AQFINTS_MESSAGE *m
     DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", rv);
     GWEN_Buffer_free(bufEncryptedKey);
     GWEN_Buffer_free(bufEncryptedData);
+    _wipeSecretBuffer(bufDataToEncrypt);
     GWEN_Buffer_free(bufDataToEncrypt);
     return rv;
   }
+  _wipeSecretBuffer(bufDataToEncrypt);
   GWEN_Buffer_free(bufDataToEncrypt);
 
 
@@ -281,10 +301,12 @@ int _encryptDes(AQFINTS_SESSION *sess,
                            bufOutEncryptedKey);
   if (rv<0) {
     DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", rv);
+    _wipeSecretBuffer(bufRawKeyData);
     GWEN_Buffer_free(bufRawKeyData);
     GWEN_Crypt_Key_free(keyMessage);
     return rv;
   }
+  _wipeSecretBuffer(bufRawKeyData);
   GWEN_Buffer_free(bufRawKeyData);
   GWEN_Crypt_Key_free(keyMessage);
 
@@ -313,6 +335,7 @@ int _encryptAes(AQFINTS_SESSION *sess,
   rv=GWEN_Padd_PaddWithZka(bufInRawData);
   if (rv<0) {
     DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", rv);
+    GWEN_Crypt_Key_free(keyMessage);
     return rv;
   }
 
@@ -338,10 +361,12 @@ int _encryptAes(AQFINTS_SESSION *sess,
                            bufOutEncryptedKey);
   if (rv<0) {
     DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", rv);
+    _wipeSecretBuffer(bufRawKeyData);
     GWEN_Buffer_free(bufRawKeyData);
     GWEN_Crypt_Key_free(keyMessage);
     return rv;
   }
+  _wipeSecretBuffer(bufRawKeyData);
   GWEN_Buffer_free(bufRawKeyData);
   GWEN_Crypt_Key_free(keyMessage);
 
@@ -475,6 +500,7 @@ AQFINTS_SEGMENT *_createCryptHead(AQFINTS_SESSION *sess,
   rv=_prepareCryptSeg(sess, cryptParams, keyDescr, dbSegment);
   if (rv<0) {
     DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", rv);
+    AQFINTS_Segment_free(segment);
     return NULL;
   }
   GWEN_DB_SetBinValue(dbSegment, GWEN_DB_FLAGS_DEFAULT, "cryptAlgo/msgKey",

@@ -790,11 +790,23 @@ int AH_Msg_DecryptDdv(AH_MSG *hmsg, GWEN_DB_NODE *gr)
                                  gid);
     GWEN_Crypt_PaddAlgo_free(algo);
     if (rv) {
+      volatile unsigned char *wp=(volatile unsigned char *)decKey;
+      size_t wi=sizeof(decKey);
+
+      while (wi--)
+        *wp++=0;
       DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
       return rv;
     }
     sk=GWEN_Crypt_KeyDes3K_fromData(GWEN_Crypt_CryptMode_Cbc, 24,
                                     decKey, elen);
+    {
+      volatile unsigned char *wp=(volatile unsigned char *)decKey;
+      size_t wi=sizeof(decKey);
+
+      while (wi--)
+        *wp++=0;
+    }
     if (sk==NULL) {
       DBG_ERROR(AQHBCI_LOGDOMAIN, "Could not create DES key from data");
       return GWEN_ERROR_BAD_DATA;

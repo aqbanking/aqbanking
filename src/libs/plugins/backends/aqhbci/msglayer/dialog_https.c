@@ -100,6 +100,24 @@ int AH_Dialog_Disconnect_Https(AH_DIALOG *dlg)
 
 
 
+static void _wipeHttpsSecretBuf(GWEN_BUFFER *buf)
+{
+  if (buf!=NULL) {
+    char *s=GWEN_Buffer_GetStart(buf);
+    uint32_t used=GWEN_Buffer_GetUsedBytes(buf);
+
+    if (s!=NULL && used>0) {
+      volatile unsigned char *p=(volatile unsigned char *)s;
+
+      while (used--)
+        *p++=0;
+    }
+    GWEN_Buffer_OverwriteContent(buf, 0);
+  }
+}
+
+
+
 int AH_Dialog_SendPacket_Https(AH_DIALOG *dlg, const char *buf, int blen)
 {
   int rv;
@@ -118,6 +136,7 @@ int AH_Dialog_SendPacket_Https(AH_DIALOG *dlg, const char *buf, int blen)
     rv=GWEN_Base64_Encode((const unsigned char *)buf, blen, tbuf, 0);
     if (rv<0) {
       DBG_INFO(AQHBCI_LOGDOMAIN, "Could not BASE64 encode data (%d)", rv);
+      _wipeHttpsSecretBuf(tbuf);
       GWEN_Buffer_free(tbuf);
       GWEN_HttpSession_Fini(dlg->httpSession);
       GWEN_HttpSession_free(dlg->httpSession);
@@ -132,12 +151,14 @@ int AH_Dialog_SendPacket_Https(AH_DIALOG *dlg, const char *buf, int blen)
                                  GWEN_Buffer_GetUsedBytes(tbuf));
   if (rv<0) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+    _wipeHttpsSecretBuf(tbuf);
     GWEN_Buffer_free(tbuf);
     GWEN_HttpSession_Fini(dlg->httpSession);
     GWEN_HttpSession_free(dlg->httpSession);
     dlg->httpSession=NULL;
     return rv;
   }
+  _wipeHttpsSecretBuf(tbuf);
   GWEN_Buffer_free(tbuf);
 
   DBG_INFO(AQHBCI_LOGDOMAIN, "Message sent.");

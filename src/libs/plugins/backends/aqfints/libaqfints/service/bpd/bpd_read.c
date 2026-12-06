@@ -493,7 +493,7 @@ void _readSecurityProfiles(GWEN_DB_NODE *db, AQFINTS_BPD_SECPROFILE_LIST *securi
       AQFINTS_BpdSecProfile_List_Add(securityProfile, securityProfileList);
     }
 
-    dbT=GWEN_DB_FindNextGroup(dbT, "tanMethod");
+    dbT=GWEN_DB_FindNextGroup(dbT, "secProfile");
   }
 }
 

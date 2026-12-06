@@ -67,6 +67,7 @@ int sepaInternalTransfer(AB_BANKING *ab, GWEN_DB_NODE *dbArgs, int argc, char **
   rv=_ensureRemoteAccountInfo(db, as);
   if (rv!=0) {
     DBG_ERROR(NULL, "Incomplete data for remote account, maybe you need to run 'aqhbci-tool4 gettargetacc'");
+    AB_AccountSpec_free(as);
     AB_Banking_Fini(ab);
     return 2;
   }
@@ -195,6 +196,10 @@ int _ensureRemoteAccountInfo(GWEN_DB_NODE *db, AB_ACCOUNT_SPEC *as)
         DBG_ERROR(NULL, "No matching reference account found");
         return 2;
       }
+    }
+    else {
+      DBG_ERROR(NULL, "Missing remote IBAN and reference account name");
+      return 2;
     }
   }
   return 0;

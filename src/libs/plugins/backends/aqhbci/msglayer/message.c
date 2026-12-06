@@ -648,12 +648,36 @@ int AH_Msg_EncodeMsg(AH_MSG *hmsg)
       DBG_NOTICE(AQHBCI_LOGDOMAIN, "Letting signer [%s] sign", GWEN_StringListEntry_Data(se));
       rv=AH_Msg__Sign(hmsg, rawBuf, GWEN_StringListEntry_Data(se));
       if (rv) {
+        if (rawBuf!=NULL) {
+          char *rs=GWEN_Buffer_GetStart(rawBuf);
+          uint32_t rused=GWEN_Buffer_GetUsedBytes(rawBuf);
+
+          if (rs!=NULL && rused>0) {
+            volatile unsigned char *rp=(volatile unsigned char *)rs;
+
+            while (rused--)
+              *rp++=0;
+          }
+          GWEN_Buffer_OverwriteContent(rawBuf, 0);
+        }
         GWEN_Buffer_free(rawBuf);
         DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
         return rv;
       }
       se=GWEN_StringListEntry_Next(se);
     } /* while */
+    if (rawBuf!=NULL) {
+      char *rs=GWEN_Buffer_GetStart(rawBuf);
+      uint32_t rused=GWEN_Buffer_GetUsedBytes(rawBuf);
+
+      if (rs!=NULL && rused>0) {
+        volatile unsigned char *rp=(volatile unsigned char *)rs;
+
+        while (rused--)
+          *rp++=0;
+      }
+      GWEN_Buffer_OverwriteContent(rawBuf, 0);
+    }
     GWEN_Buffer_free(rawBuf);
   } /* if signing is needed */
   else {
