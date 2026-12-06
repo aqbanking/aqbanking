@@ -240,6 +240,24 @@ GWEN_BUFFER *_encryptMessageIntoReturnedBuffer(GWEN_CRYPT_KEY *sk, const uint8_t
 
 
 
+static void _wipeRxhKeyBuffer(GWEN_BUFFER *buf)
+{
+  if (buf!=NULL) {
+    char *s=GWEN_Buffer_GetStart(buf);
+    uint32_t used=GWEN_Buffer_GetUsedBytes(buf);
+
+    if (s!=NULL && used>0) {
+      volatile unsigned char *p=(volatile unsigned char *)s;
+
+      while (used--)
+        *p++=0;
+    }
+    GWEN_Buffer_OverwriteContent(buf, 0);
+  }
+}
+
+
+
 int _encryptMessageKey(GWEN_CRYPT_KEY *ek,
                        const RXH_PARAMETER *rParams,
                        const GWEN_CRYPT_KEY *sk,
@@ -265,6 +283,7 @@ int _encryptMessageKey(GWEN_CRYPT_KEY *ek,
   rv=_paddMessageKey(skbuf, rParams, GWEN_Crypt_Key_GetKeySize(ek));
   if (rv<0) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+    _wipeRxhKeyBuffer(skbuf);
     GWEN_Buffer_free(skbuf);
     return rv;
   }
@@ -272,6 +291,7 @@ int _encryptMessageKey(GWEN_CRYPT_KEY *ek,
   if (encryptionKeySizeInBytes==0 || GWEN_Buffer_GetUsedBytes(skbuf)<encryptionKeySizeInBytes) {
     DBG_ERROR(AQHBCI_LOGDOMAIN, "Padded message key shorter than encryption key size (%u < %u)",
               GWEN_Buffer_GetUsedBytes(skbuf), encryptionKeySizeInBytes);
+    _wipeRxhKeyBuffer(skbuf);
     GWEN_Buffer_free(skbuf);
     return GWEN_ERROR_GENERIC;
   }
@@ -280,9 +300,11 @@ int _encryptMessageKey(GWEN_CRYPT_KEY *ek,
   rv=GWEN_Crypt_Key_Encipher(ek, (const uint8_t *) GWEN_Buffer_GetStart(skbuf), elen, encKeyBufferPtr, &elen);
   if (rv<0) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+    _wipeRxhKeyBuffer(skbuf);
     GWEN_Buffer_free(skbuf);
     return rv;
   }
+  _wipeRxhKeyBuffer(skbuf);
   GWEN_Buffer_free(skbuf);
 
   if (elen<encryptionKeySizeInBytes) {
