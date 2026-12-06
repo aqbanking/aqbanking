@@ -25,6 +25,9 @@
 #endif
 
 #include <ctype.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 
 #define AB_VALUE_STRSIZE 256
@@ -83,7 +86,11 @@ AB_VALUE *AB_Value_fromDouble(double i)
 
   nbuf=GWEN_Buffer_new(0, 256, 0, 1);
   rv=GWEN_Text_DoubleToBuffer(i, nbuf);
-  assert(rv==0);
+  if (rv<0) {
+    DBG_ERROR(AQBANKING_LOGDOMAIN, "Error converting double to buffer (%d)", rv);
+    GWEN_Buffer_free(nbuf);
+    return NULL;
+  }
   v=AB_Value_fromString(GWEN_Buffer_GetStart(nbuf));
   GWEN_Buffer_free(nbuf);
   return v;
@@ -120,7 +127,7 @@ AB_VALUE *AB_Value_fromString(const char *s)
 {
   AB_VALUE *v;
   const char *currency=NULL;
-  int conversion_succeeded = 1; // assume conversion will succeed
+  int conversion_succeeded = 1; /* assume conversion will succeed */
   char *tmpString=NULL;
   char *p;
   char *t;
@@ -133,9 +140,11 @@ AB_VALUE *AB_Value_fromString(const char *s)
   }
 
   tmpString=strdup(s);
+  if (!tmpString)
+    return NULL;
   p=tmpString;
 
-  while (*p && *p<33)
+  while (*p && (unsigned char)*p<33)
     p++;
 
   if (*p=='-') {
@@ -160,12 +169,12 @@ AB_VALUE *AB_Value_fromString(const char *s)
     s1=p;
     d1=p;
     while (*s1) {
-      register char c;
+      register unsigned char c;
 
-      c=*(s1++);
+      c=(unsigned char)*(s1++);
       if (isdigit(c) || c=='/')
-        *(d1++)=c;
-      else if (c==decimalComma)
+        *(d1++)=(char)c;
+      else if (c==(unsigned char)decimalComma)
         /* always use '.' as decimal comma */
         *(d1++)='.';
     }
@@ -176,29 +185,40 @@ AB_VALUE *AB_Value_fromString(const char *s)
 
   t=strchr(p, '.');
   if (t) {
-    // remove comma and calculate denominator
-    unsigned long denominator = 1;
+    /* remove decimal point and calculate denominator safely in arbitrary precision */
+    unsigned long fracDigits = 0;
     char *next;
     do {
       next=t+1;
       *t=*next;
-      if (*next != 0)
-        denominator *= 10;
+      if (*next != 0) {
+        if (fracDigits>=10000UL) {
+          conversion_succeeded = 0;
+          break;
+        }
+        fracDigits++;
+      }
       t++;
     }
     while (*next);
 
-    // set denominator to the calculated value
-    mpz_set_ui(mpq_denref(v->value), denominator);
+    if (conversion_succeeded) {
+      /* set denominator to 10^fracDigits without unsigned long overflow */
+      mpz_ui_pow_ui(mpq_denref(v->value), 10UL, fracDigits);
 
-    // set numerator to the resulting integer string without comma
-    if (mpz_set_str(mpq_numref(v->value), p, 10) == -1) {
-      conversion_succeeded = 0;
+      /* set numerator to the resulting integer string without decimal point */
+      if (mpz_set_str(mpq_numref(v->value), p, 10) == -1) {
+        conversion_succeeded = 0;
+      }
     }
   }
   else {
     /*DBG_ERROR(0, "Scanning this value: %s\n", p);*/
     conversion_succeeded = (gmp_sscanf(p, "%Qu", v->value) == 1);
+  }
+
+  if (conversion_succeeded && mpz_sgn(mpq_denref(v->value)) <= 0) {
+    conversion_succeeded = 0;
   }
 
   /* set currency (if any) */
@@ -305,30 +325,46 @@ void AB_Value__toString(const AB_VALUE *v, GWEN_BUFFER *buf)
   uint32_t size;
   char *p;
 
-  assert(v);
-  GWEN_Buffer_AllocRoom(buf, AB_VALUE_STRSIZE);
+  if (v==NULL || buf==NULL)
+    return;
+  if (GWEN_Buffer_AllocRoom(buf, AB_VALUE_STRSIZE)<0) {
+    DBG_ERROR(AQBANKING_LOGDOMAIN, "Could not allocate room for value string");
+    return;
+  }
   p=GWEN_Buffer_GetPosPointer(buf);
   size=GWEN_Buffer_GetMaxUnsegmentedWrite(buf);
   rv=gmp_snprintf(p, size, "%Qi", v->value);
-  if (rv>=size) {
+  if (rv<0) {
+    DBG_ERROR(AQBANKING_LOGDOMAIN, "Error formatting value (%d)", rv);
+    return;
+  }
+  if ((uint32_t)rv>=size) {
     DBG_ERROR(AQBANKING_LOGDOMAIN,
 	      "rv>=size? Unexpected (rv=%d, size=%lu, strsize=%d)",
 	      rv, (long unsigned int) size, (int)AB_VALUE_STRSIZE);
-    GWEN_Buffer_AllocRoom(buf, rv+1);
+    if (rv==INT_MAX || GWEN_Buffer_AllocRoom(buf, (uint32_t)rv+1)<0) {
+      DBG_ERROR(AQBANKING_LOGDOMAIN, "Could not allocate room for formatted value (%d)", rv);
+      return;
+    }
     p=GWEN_Buffer_GetPosPointer(buf);
     size=GWEN_Buffer_GetMaxUnsegmentedWrite(buf);
-    rv=gmp_snprintf(p, size, "%Qi", v->value);
-    if (rv>=size) {
-      DBG_ERROR(AQBANKING_LOGDOMAIN,
-		"still rv>=size? Unexpected (rv=%d, size=%lu, strsize=%d)",
-		rv, (long unsigned int) size, (int)AB_VALUE_STRSIZE);
-      assert(rv<size);
+    if ((uint32_t)rv>=size) {
+      DBG_ERROR(AQBANKING_LOGDOMAIN, "Insufficient room after AllocRoom (rv=%d, size=%lu)",
+                rv, (long unsigned int) size);
+      return;
     }
-
+    rv=gmp_snprintf(p, size, "%Qi", v->value);
+    if (rv<0 || (uint32_t)rv>=size) {
+      DBG_ERROR(AQBANKING_LOGDOMAIN,
+		"still rv<0 or rv>=size? Unexpected (rv=%d, size=%lu, strsize=%d)",
+		rv, (long unsigned int) size, (int)AB_VALUE_STRSIZE);
+      return;
+    }
   }
-  assert(rv<size);
-  GWEN_Buffer_IncrementPos(buf, rv);
-  GWEN_Buffer_AdjustUsedBytes(buf);
+  if (rv>0) {
+    GWEN_Buffer_IncrementPos(buf, (uint32_t)rv);
+    GWEN_Buffer_AdjustUsedBytes(buf);
+  }
 }
 
 
@@ -353,7 +389,8 @@ int AB_Value_GetNumDenomString(const AB_VALUE *v,
 
 void AB_Value_toString(const AB_VALUE *v, GWEN_BUFFER *buf)
 {
-  assert(v);
+  if (v==NULL || buf==NULL)
+    return;
   AB_Value__toString(v, buf);
   if (v->currency) {
     GWEN_Buffer_AppendString(buf, ":");
@@ -369,27 +406,55 @@ void AB_Value_toHumanReadableString(const AB_VALUE *v,
                                     int withCurrency)
 {
   char numbuf[128];
+  char *dynbuf=NULL;
+  const char *outbuf=NULL;
   double num;
   int rv;
 #ifdef HAVE_SETLOCALE
-  const char *orig_locale = setlocale(LC_NUMERIC, NULL);
-  char *currentLocale = strdup(orig_locale ? orig_locale : "C");
+  const char *orig_locale;
+  char *currentLocale;
+#endif
+
+  if (v==NULL || buf==NULL)
+    return;
+
+#ifdef HAVE_SETLOCALE
+  orig_locale = setlocale(LC_NUMERIC, NULL);
+  currentLocale = strdup(orig_locale ? orig_locale : "C");
   setlocale(LC_NUMERIC, "C");
 #endif
 
   num=AB_Value_GetValueAsDouble(v);
   rv=snprintf(numbuf, sizeof(numbuf), "%.*f",
               prec, num);
+  if (rv>0 && (size_t)rv<sizeof(numbuf)) {
+    outbuf=numbuf;
+  }
+  else if (rv>=(int)sizeof(numbuf) && rv<=(1024*1024)) {
+    size_t need=(size_t)rv+1;
+
+    dynbuf=(char *)malloc(need);
+    if (dynbuf!=NULL) {
+      rv=snprintf(dynbuf, need, "%.*f", prec, num);
+      if (rv>0 && (size_t)rv<need)
+        outbuf=dynbuf;
+    }
+  }
 
 #ifdef HAVE_SETLOCALE
-  setlocale(LC_NUMERIC, currentLocale);
-  free(currentLocale);
+  if (currentLocale) {
+    setlocale(LC_NUMERIC, currentLocale);
+    free(currentLocale);
+  }
 #endif
 
-  if (rv<1 || rv>=sizeof(numbuf)) {
-    assert(0);
+  if (outbuf==NULL) {
+    DBG_ERROR(AQBANKING_LOGDOMAIN, "Error formatting human readable value (rv=%d, prec=%d)", rv, prec);
+    free(dynbuf);
+    return;
   }
-  GWEN_Buffer_AppendString(buf, numbuf);
+  GWEN_Buffer_AppendBytes(buf, outbuf, (uint32_t)rv);
+  free(dynbuf);
 
   if (v->currency && withCurrency) {
     GWEN_Buffer_AppendString(buf, " ");
@@ -505,8 +570,12 @@ int AB_Value_MultValue(AB_VALUE *v1, const AB_VALUE *v2)
 
 int AB_Value_DivValue(AB_VALUE *v1, const AB_VALUE *v2)
 {
-  assert(v1);
-  assert(v2);
+  if (v1==NULL || v2==NULL)
+    return GWEN_ERROR_INVALID;
+  if (mpq_sgn(v2->value)==0) {
+    DBG_ERROR(AQBANKING_LOGDOMAIN, "Division by zero");
+    return GWEN_ERROR_INVALID;
+  }
 
   mpq_div(v1->value, v1->value, v2->value);
   return 0;

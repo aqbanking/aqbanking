@@ -189,13 +189,36 @@ int AH_Dialog_RecvMessage_Https(AH_DIALOG *dlg, AH_MSG **pMsg)
     return rv;
   }
 
-  /* optionally decode BASE64 encoded message */
-  if (strstr(GWEN_Buffer_GetStart(tbuf), "HNHBK:")==NULL) {
-    GWEN_BUFFER *bbuf;
+  /* reject empty HTTP body before strstr / Base64 buffer allocation */
+  if (GWEN_Buffer_GetUsedBytes(tbuf)==0) {
+    DBG_INFO(AQHBCI_LOGDOMAIN, "Received empty HTTP response");
+    GWEN_Gui_ProgressLog(0,
+                         GWEN_LoggerLevel_Error,
+                         I18N("Received message is not HBCI"));
+    GWEN_Buffer_free(tbuf);
+    GWEN_HttpSession_Fini(dlg->httpSession);
+    GWEN_HttpSession_free(dlg->httpSession);
+    dlg->httpSession=NULL;
+    return GWEN_ERROR_BAD_DATA;
+  }
 
-    bbuf=GWEN_Buffer_new(0, GWEN_Buffer_GetUsedBytes(tbuf), 0, 1);
+  /* optionally decode BASE64 encoded message */
+  if (GWEN_Buffer_GetUsedBytes(tbuf)<6 ||
+      strncmp(GWEN_Buffer_GetStart(tbuf), "HNHBK:", 6)!=0) {
+    GWEN_BUFFER *bbuf;
+    uint32_t tlen;
+
+    tlen=GWEN_Buffer_GetUsedBytes(tbuf);
+    bbuf=GWEN_Buffer_new(0, tlen?tlen:256, 0, 1);
+    if (bbuf==NULL) {
+      GWEN_Buffer_free(tbuf);
+      GWEN_HttpSession_Fini(dlg->httpSession);
+      GWEN_HttpSession_free(dlg->httpSession);
+      dlg->httpSession=NULL;
+      return GWEN_ERROR_MEMORY_FULL;
+    }
     rv=GWEN_Base64_Decode((const unsigned char *) GWEN_Buffer_GetStart(tbuf),
-                          GWEN_Buffer_GetUsedBytes(tbuf),
+                          0,
                           bbuf);
     if (rv) {
       DBG_INFO(AQHBCI_LOGDOMAIN, "Could not decode BASE64 message (%d)", rv);
@@ -213,7 +236,8 @@ int AH_Dialog_RecvMessage_Https(AH_DIALOG *dlg, AH_MSG **pMsg)
     }
     GWEN_Buffer_free(tbuf);
     tbuf=bbuf;
-    if (strstr(GWEN_Buffer_GetStart(tbuf), "HNHBK:")==NULL) {
+    if (GWEN_Buffer_GetUsedBytes(tbuf)<6 ||
+        strncmp(GWEN_Buffer_GetStart(tbuf), "HNHBK:", 6)!=0) {
       DBG_INFO(AQHBCI_LOGDOMAIN, "Received message is not HBCI");
       GWEN_Gui_ProgressLog(0,
                            GWEN_LoggerLevel_Error,
@@ -224,7 +248,7 @@ int AH_Dialog_RecvMessage_Https(AH_DIALOG *dlg, AH_MSG **pMsg)
       GWEN_HttpSession_Fini(dlg->httpSession);
       GWEN_HttpSession_free(dlg->httpSession);
       dlg->httpSession=NULL;
-      return rv;
+      return GWEN_ERROR_BAD_DATA;
     }
   }
 
@@ -238,8 +262,21 @@ int AH_Dialog_RecvMessage_Https(AH_DIALOG *dlg, AH_MSG **pMsg)
   }
   GWEN_Buffer_Crop(tbuf, 0, i);
 
-  /* seek to begin of size */
-  p1=strchr(GWEN_Buffer_GetStart(tbuf), '+');
+  if (GWEN_Buffer_GetUsedBytes(tbuf)<6 ||
+      strncmp(GWEN_Buffer_GetStart(tbuf), "HNHBK:", 6)!=0) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Message does not start with HNHBK");
+    GWEN_Buffer_free(tbuf);
+    GWEN_Gui_ProgressLog(0,
+                         GWEN_LoggerLevel_Error,
+                         I18N("Received message is not HBCI"));
+    GWEN_HttpSession_Fini(dlg->httpSession);
+    GWEN_HttpSession_free(dlg->httpSession);
+    dlg->httpSession=NULL;
+    return GWEN_ERROR_BAD_DATA;
+  }
+
+  /* seek to begin of size (after anchored HNHBK:) */
+  p1=strchr(GWEN_Buffer_GetStart(tbuf)+6, '+');
   if (p1==NULL) {
     DBG_ERROR(AQHBCI_LOGDOMAIN, "Bad data (missing '+')");
     /* for debugging purposes */
@@ -265,13 +302,12 @@ int AH_Dialog_RecvMessage_Https(AH_DIALOG *dlg, AH_MSG **pMsg)
     return GWEN_ERROR_BAD_DATA;
   }
 
-  /* read message size */
+  /* read message size strictly as unsigned decimal up to 64 MiB */
   c=*p2;
   *p2=0;
-  if (1!=sscanf(p1, "%d", &msgSize)) {
-    DBG_ERROR(AQHBCI_LOGDOMAIN, "Bad size field [%s]", p1);
-    /* for debugging purposes */
-    GWEN_Buffer_Dump(tbuf, 2);
+  if (*p1==0) {
+    *p2=c;
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Empty size field");
     GWEN_Buffer_free(tbuf);
     GWEN_Gui_ProgressLog(0,
                          GWEN_LoggerLevel_Error,
@@ -281,10 +317,58 @@ int AH_Dialog_RecvMessage_Https(AH_DIALOG *dlg, AH_MSG **pMsg)
     dlg->httpSession=NULL;
     return GWEN_ERROR_BAD_DATA;
   }
+  else {
+    const char *q;
+    int parsedSize=0;
+
+    for (q=p1; *q; q++) {
+      int digit;
+
+      if (*q<'0' || *q>'9') {
+        *p2=c;
+        DBG_ERROR(AQHBCI_LOGDOMAIN, "Bad size field");
+        GWEN_Buffer_free(tbuf);
+        GWEN_Gui_ProgressLog(0,
+                             GWEN_LoggerLevel_Error,
+                             I18N("Unparsable message received"));
+        GWEN_HttpSession_Fini(dlg->httpSession);
+        GWEN_HttpSession_free(dlg->httpSession);
+        dlg->httpSession=NULL;
+        return GWEN_ERROR_BAD_DATA;
+      }
+      digit=(int)(*q-'0');
+      if (parsedSize>((64*1024*1024)-digit)/10) {
+        *p2=c;
+        DBG_ERROR(AQHBCI_LOGDOMAIN, "Excessive size field");
+        GWEN_Buffer_free(tbuf);
+        GWEN_Gui_ProgressLog(0,
+                             GWEN_LoggerLevel_Error,
+                             I18N("Unparsable message received"));
+        GWEN_HttpSession_Fini(dlg->httpSession);
+        GWEN_HttpSession_free(dlg->httpSession);
+        dlg->httpSession=NULL;
+        return GWEN_ERROR_BAD_DATA;
+      }
+      parsedSize=(parsedSize*10)+digit;
+    }
+    msgSize=parsedSize;
+  }
   *p2=c;
 
+  if (msgSize<=0 || (uint32_t)msgSize<(uint32_t)(p2-GWEN_Buffer_GetStart(tbuf)+1)) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Bad size field (%d)", msgSize);
+    GWEN_Buffer_free(tbuf);
+    GWEN_Gui_ProgressLog(0,
+                         GWEN_LoggerLevel_Error,
+                         I18N("Unparsable message received"));
+    GWEN_HttpSession_Fini(dlg->httpSession);
+    GWEN_HttpSession_free(dlg->httpSession);
+    dlg->httpSession=NULL;
+    return GWEN_ERROR_BAD_DATA;
+  }
+
   /* check message size */
-  if (GWEN_Buffer_GetUsedBytes(tbuf)<msgSize) {
+  if (GWEN_Buffer_GetUsedBytes(tbuf)<(uint32_t)msgSize) {
     DBG_ERROR(AQHBCI_LOGDOMAIN, "Bad message size (%d<%d)",
               GWEN_Buffer_GetUsedBytes(tbuf), msgSize);
     /* for debugging purposes */
