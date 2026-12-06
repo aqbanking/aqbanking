@@ -217,6 +217,7 @@ AB_SWIFT_DESCR_LIST *AH_Job_GetSwiftDescriptorsSupportedByUser(AH_JOB *j, const 
         else {
           DBG_INFO(AQHBCI_LOGDOMAIN, "Param [%s] does not match family %s.%03d", s, family, version1);
         }
+        AB_SwiftDescr_free(tmpDescr);
       }
       else {
         DBG_INFO(AQHBCI_LOGDOMAIN,

@@ -276,7 +276,7 @@ int AH_Job_VPP_IsResponseStructured(const AH_JOB *j)
   dbParams=AH_Job_GetParams(j);
   assert(dbParams);
   s=GWEN_DB_GetCharValue(dbParams, "textIsStructured", 0, "N");
-  return (s && *s && toupper(*s)=='J')?1:0;
+  return (s && *s && toupper((unsigned char)*s)=='J')?1:0;
 }
 
 
@@ -294,6 +294,10 @@ void _readVopId(AH_JOB_VPP *aj, GWEN_DB_NODE *dbArgs, GWEN_DB_NODE *dbVppRespons
     GWEN_DB_SetBinValue(dbArgs, GWEN_DB_FLAGS_OVERWRITE_VARS, "vopId", ptr, len);
     free(aj->ptrVopId);
     aj->ptrVopId=(uint8_t*) malloc(len);
+    if (aj->ptrVopId==NULL) {
+      aj->lenVopId=0;
+      return;
+    }
     memmove(aj->ptrVopId, ptr, len);
     aj->lenVopId=len;
   }
@@ -316,6 +320,10 @@ void _readPollingId(AH_JOB_VPP *aj, GWEN_DB_NODE *dbArgs, GWEN_DB_NODE *dbVppRes
     GWEN_DB_SetBinValue(dbArgs, GWEN_DB_FLAGS_OVERWRITE_VARS, "pollingId", ptr, len);
     free(aj->ptrPollingId);
     aj->ptrPollingId=(uint8_t*) malloc(len);
+    if (aj->ptrPollingId==NULL) {
+      aj->lenPollingId=0;
+      return;
+    }
     memmove(aj->ptrPollingId, ptr, len);
     aj->lenPollingId=len;
   }
@@ -473,6 +481,10 @@ AB_IMEXPORTER_CONTEXT *_dataToContext(AH_JOB *j,  const uint8_t *dataPtr, uint32
   ioc=AB_ImExporterContext_new();
   ab=AH_Job_GetBankingApi(j);
   dbProfile=AB_Banking_GetImExporterProfile(ab, "xml", "default");
+  if (dbProfile==NULL) {
+    AB_ImExporterContext_free(ioc);
+    return NULL;
+  }
   rv=AB_Banking_ImportFromBuffer(ab, "xml", ioc, dataPtr, dataLen, dbProfile);
   if (rv<0) {
     AB_ImExporterContext_free(ioc);

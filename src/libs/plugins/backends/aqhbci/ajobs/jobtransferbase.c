@@ -689,6 +689,7 @@ int AH_Job_TransferBase_HandleCommand_SepaStandingOrder(AH_JOB *j, const AB_TRAN
   rv=AB_Banking_CheckTransactionAgainstLimits_Recurrence(t, lim);
   if (rv<0) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+    AB_TransactionLimits_free(lim);
     return rv;
   }
 
@@ -701,6 +702,7 @@ int AH_Job_TransferBase_HandleCommand_SepaStandingOrder(AH_JOB *j, const AB_TRAN
     rv=AB_Banking_CheckTransactionAgainstLimits_ExecutionDate(t, lim);
     if (rv<0) {
       DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+      AB_TransactionLimits_free(lim);
       return rv;
     }
   }

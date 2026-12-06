@@ -512,6 +512,8 @@ int AB_Banking_GetCert(AB_BANKING *ab,
     GWEN_Gui_ProgressLog2(pid,
                           GWEN_LoggerLevel_Error,
                           I18N("Could not connect to server, giving up (%d)"), rv);
+    GWEN_HttpSession_Fini(sess);
+    GWEN_HttpSession_free(sess);
     return rv;
   }
 
@@ -595,6 +597,7 @@ int _sendCommandsInsideProgress(AB_BANKING *ab, AB_TRANSACTION_LIST2 *commandLis
   rv=_sendProviderQueues(ab, pql, ctx, pid);
   if (rv<0) {
     DBG_INFO(AQBANKING_LOGDOMAIN, "here (%d)", rv);
+    AB_ProviderQueue_List_free(pql);
     return rv;
   }
   AB_ProviderQueue_List_free(pql);
@@ -630,6 +633,7 @@ int _sortCommandsByAccounts(AB_BANKING *ab,
         uid=AB_Transaction_GetUniqueAccountId(t);
         if (uid==0) {
           DBG_ERROR(AQBANKING_LOGDOMAIN, "No unique account id given in transaction, aborting");
+          AB_Transaction_List2Iterator_free(jit);
           return GWEN_ERROR_BAD_DATA;
         }
 

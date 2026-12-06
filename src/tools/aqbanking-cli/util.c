@@ -58,7 +58,7 @@ int readContext(const char *ctxFile,
         return 0;
       }
       GWEN_SyncIo_free(sio);
-      return 4;
+      return rv;
     }
   }
 
@@ -114,15 +114,13 @@ int writeContext(const char *ctxFile, const AB_IMEXPORTER_CONTEXT *ctx)
                          GWEN_SYNCIO_FILE_FLAGS_READ |
                          GWEN_SYNCIO_FILE_FLAGS_WRITE |
                          GWEN_SYNCIO_FILE_FLAGS_UREAD |
-                         GWEN_SYNCIO_FILE_FLAGS_UWRITE |
-                         GWEN_SYNCIO_FILE_FLAGS_GREAD |
-                         GWEN_SYNCIO_FILE_FLAGS_GWRITE);
+                         GWEN_SYNCIO_FILE_FLAGS_UWRITE);
     rv=GWEN_SyncIo_Connect(sio);
     if (rv<0) {
       DBG_ERROR(0, "Error selecting output file: %s",
                 strerror(errno));
       GWEN_SyncIo_free(sio);
-      return 4;
+      return rv;
     }
   }
 
@@ -224,9 +222,14 @@ AB_TRANSACTION *mkSepaTransfer(GWEN_DB_NODE *db, int cmd)
     AB_VALUE *v;
 
     v=AB_Value_fromString(s);
-    assert(v);
+    if (v==NULL) {
+      DBG_ERROR(0, "Invalid value \"%s\"", s);
+      AB_Transaction_free(t);
+      return NULL;
+    }
     if (AB_Value_IsNegative(v) || AB_Value_IsZero(v)) {
       DBG_ERROR(0, "Only positive non-zero amount allowed");
+      AB_Value_free(v);
       AB_Transaction_free(t);
       return NULL;
     }
@@ -267,6 +270,7 @@ AB_TRANSACTION *mkSepaTransfer(GWEN_DB_NODE *db, int cmd)
     s=GWEN_DB_GetCharValue(db, "firstExecutionDate", 0, 0);
     if (!(s && *s)) {
       DBG_ERROR(0, "Missing first execution date");
+      AB_Transaction_free(t);
       return NULL;
     }
   }
@@ -277,6 +281,7 @@ AB_TRANSACTION *mkSepaTransfer(GWEN_DB_NODE *db, int cmd)
     s=GWEN_DB_GetCharValue(db, "nextExecutionDate", 0, 0);
     if (!(s && *s)) {
       DBG_ERROR(0, "Missing next execution date");
+      AB_Transaction_free(t);
       return NULL;
     }
   }
@@ -336,6 +341,7 @@ AB_TRANSACTION *mkSepaTransfer(GWEN_DB_NODE *db, int cmd)
     }
     else {
       DBG_ERROR(0, "Missing execution period value");
+      AB_Transaction_free(t);
       return NULL;
     }
     AB_Transaction_SetPeriod(t, period);
@@ -1170,6 +1176,7 @@ int addTransactionToBufferByTemplate(const AB_TRANSACTION *t, const char *tmplSt
 
         sEntry=GWEN_StringListEntry_Next(sEntry);
       }
+      GWEN_StringList_free(stringList);
     }
   }
 
@@ -1209,7 +1216,7 @@ int GWENHYWFAR_CB _replaceVarsCb(void *cbPtr, const char *name, int index, int m
         /* replace control characters */
         p=sCopy;
         while (*p) {
-          if (iscntrl(*p))
+          if (iscntrl((unsigned char)*p))
             *p=' ';
           p++;
         } /* while */

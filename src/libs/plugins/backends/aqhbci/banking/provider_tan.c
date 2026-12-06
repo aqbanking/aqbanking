@@ -64,7 +64,10 @@ int AH_Provider_InputTanWithChallenge(AB_PROVIDER *pro,
   AH_TAN_MECHANISM *tanMechanism;
   int userSelectedTanMechanism;
 
-  assert(tanMethodDescription);
+  if (tanMethodDescription==NULL) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "No TAN method description available");
+    return GWEN_ERROR_BAD_DATA;
+  }
 
   bufGuiText=GWEN_Buffer_new(0, 256, 0, 1);
   _addPhrasePleaseEnterTanForUser(pro, u, bufGuiText);
