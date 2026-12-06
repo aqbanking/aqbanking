@@ -58,7 +58,7 @@ int readContext(const char *ctxFile,
         return 0;
       }
       GWEN_SyncIo_free(sio);
-      return 4;
+      return rv;
     }
   }
 
@@ -120,7 +120,7 @@ int writeContext(const char *ctxFile, const AB_IMEXPORTER_CONTEXT *ctx)
       DBG_ERROR(0, "Error selecting output file: %s",
                 strerror(errno));
       GWEN_SyncIo_free(sio);
-      return 4;
+      return rv;
     }
   }
 
