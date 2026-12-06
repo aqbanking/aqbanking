@@ -385,9 +385,9 @@ int _createJobsFromContext(AB_IMEXPORTER_CONTEXT *ctx,
       if (!rIBAN || !(*rIBAN)) {
         DBG_ERROR(0, "Missing remote IBAN, in line %d", transactionLine);
         reallyExecute=0;
+        AB_Transaction_SetStatus(job, AB_Transaction_StatusError);
       }
-      rv=AB_Banking_CheckIban(rIBAN);
-      if (rv != 0) {
+      else if (AB_Banking_CheckIban(rIBAN) != 0) {
         DBG_ERROR(0, "Invalid remote IBAN (%s), in line %d", rIBAN, transactionLine);
         reallyExecute=0;
         AB_Transaction_SetStatus(job, AB_Transaction_StatusError);
@@ -400,9 +400,9 @@ int _createJobsFromContext(AB_IMEXPORTER_CONTEXT *ctx,
       if (!lIBAN || !(*lIBAN)) {
         DBG_ERROR(0, "Missing local IBAN, in line %d", transactionLine);
         reallyExecute=0;
+        AB_Transaction_SetStatus(job, AB_Transaction_StatusError);
       }
-      rv=AB_Banking_CheckIban(lIBAN);
-      if (rv != 0) {
+      else if (AB_Banking_CheckIban(lIBAN) != 0) {
         DBG_ERROR(0, "Invalid local IBAN (%s), in line %d", lIBAN, transactionLine);
         reallyExecute=0;
         AB_Transaction_SetStatus(job, AB_Transaction_StatusError);

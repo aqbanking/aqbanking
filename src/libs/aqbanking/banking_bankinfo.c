@@ -191,6 +191,10 @@ int AB_Banking_CheckIban(const char *iban)
   const char *p;
   char *s;
 
+  if (iban==NULL) {
+    DBG_INFO(AQBANKING_LOGDOMAIN, "Bad IBAN (NULL)");
+    return -1;
+  }
   if (strlen(iban)<5) {
     DBG_INFO(AQBANKING_LOGDOMAIN, "Bad IBAN (too short) [%s]", iban);
     return -1;

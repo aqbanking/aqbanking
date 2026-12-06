@@ -58,7 +58,7 @@ int fillGaps(AB_BANKING *ab, GWEN_DB_NODE *dbArgs, int argc, char **argv)
   /* read in-context */
   ctxFile=GWEN_DB_GetCharValue(db, "ctxfile", 0, 0);
   rv=readContext(ctxFile, &inCtx, 0);
-  if (rv<0) {
+  if (rv!=0 || inCtx==NULL) {
     DBG_ERROR(0, "Error reading context (%d)", rv);
     AB_Banking_Fini(ab);
     return 4;
@@ -87,7 +87,7 @@ int fillGaps(AB_BANKING *ab, GWEN_DB_NODE *dbArgs, int argc, char **argv)
   AB_ImExporterContext_free(inCtx);
 
   rv=writeContext(ctxFile, outCtx);
-  if (rv<0) {
+  if (rv!=0) {
     DBG_ERROR(0, "Error writing context (%d)", rv);
     AB_ImExporterContext_free(outCtx);
     AB_Banking_Fini(ab);
@@ -187,9 +187,10 @@ int _copyTransactionsAndFillGaps(AB_IMEXPORTER_CONTEXT *inCtx,
         allOk=0;
         AB_Transaction_SetStatus(tCopy, AB_Transaction_StatusError);
       }
-
-      /* fill missing fields in transaction from account spec */
-      AB_Banking_FillTransactionFromAccountSpec(tCopy, as);
+      else {
+        /* fill missing fields in transaction from account spec */
+        AB_Banking_FillTransactionFromAccountSpec(tCopy, as);
+      }
 
       /* add to new context */
       AB_ImExporterContext_AddTransaction(outCtx, tCopy);

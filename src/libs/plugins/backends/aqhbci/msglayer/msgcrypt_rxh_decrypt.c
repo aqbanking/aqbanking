@@ -58,6 +58,18 @@ static GWEN_BUFFER *_getDecryptedMessage(GWEN_CRYPT_KEY *sk, int rxhProtocol, co
  * ------------------------------------------------------------------------------------------------
  */
 
+static void _wipeRxhDecBytes(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  if (p==NULL)
+    return;
+  while (len--)
+    *p++=0;
+}
+
+
+
 int AH_Msg_DecryptRxh(AH_MSG *hmsg, GWEN_DB_NODE *gr)
 {
   AH_HBCI *h;
@@ -259,10 +271,12 @@ GWEN_CRYPT_KEY *_decryptMessageKey(int rxhProtocol,
   GWEN_Crypt_PaddAlgo_free(algo);
   if (rv) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+    _wipeRxhDecBytes(bufDecryptedMsgKey, sizeof(bufDecryptedMsgKey));
     return NULL;
   }
 
   sk=_mkMessageKeyFromDecryptedData(rxhProtocol, ptrDecryptedMsgKey, lenDecryptedMsgKey);
+  _wipeRxhDecBytes(bufDecryptedMsgKey, sizeof(bufDecryptedMsgKey));
   if (sk==NULL) {
     DBG_ERROR(AQHBCI_LOGDOMAIN, "Could not create message key from data");
     return NULL;

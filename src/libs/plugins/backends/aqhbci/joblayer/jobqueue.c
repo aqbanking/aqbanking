@@ -36,6 +36,22 @@ GWEN_LIST_FUNCTIONS(AH_JOBQUEUE, AH_JobQueue);
 
 
 
+static void _freeSecretString(char *s)
+{
+  if (s) {
+    volatile unsigned char *p=(volatile unsigned char *)s;
+    size_t len=strlen(s);
+
+    while (len>0) {
+      *p++=0;
+      len--;
+    }
+    free(s);
+  }
+}
+
+
+
 AH_JOBQUEUE *AH_JobQueue_new(AB_USER *u)
 {
   AH_JOBQUEUE *jq;
@@ -61,8 +77,8 @@ void AH_JobQueue_free(AH_JOBQUEUE *jq)
     if (--(jq->usage)==0) {
       GWEN_StringList_free(jq->signers);
       AH_Job_List_free(jq->jobs);
-      free(jq->usedTan);
-      free(jq->usedPin);
+      _freeSecretString(jq->usedTan);
+      _freeSecretString(jq->usedPin);
 
       if (jq->referenceQueue)
         AH_JobQueue_free(jq->referenceQueue);
@@ -214,7 +230,9 @@ void AH_JobQueue_SetUsedTan(AH_JOBQUEUE *jq, const char *s)
 {
   assert(jq);
   assert(jq->usage);
-  free(jq->usedTan);
+  if (s==jq->usedTan)
+    return;
+  _freeSecretString(jq->usedTan);
   if (s)
     jq->usedTan=strdup(s);
   else
@@ -227,7 +245,9 @@ void AH_JobQueue_SetUsedPin(AH_JOBQUEUE *jq, const char *s)
 {
   assert(jq);
   assert(jq->usage);
-  free(jq->usedPin);
+  if (s==jq->usedPin)
+    return;
+  _freeSecretString(jq->usedPin);
   if (s)
     jq->usedPin=strdup(s);
   else

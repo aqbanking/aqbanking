@@ -48,9 +48,14 @@
              int $(struct_prefix)_DetermineMessageSize(const char *ptr) {
                const char *p1;
                const char *p2;
-               char *copiedString=NULL;
-               int msgSize;
-             
+               const char *q;
+               int msgSize=0;
+
+               if (ptr==NULL) {
+                 DBG_ERROR(AQFINTS_LOGDOMAIN, "Bad data (NULL pointer)");
+                 return GWEN_ERROR_BAD_DATA;
+               }
+
                /* seek to begin of size */
                p1=strchr(ptr, '+');
                if (p1==NULL) {
@@ -58,24 +63,39 @@
                  return GWEN_ERROR_BAD_DATA;
                }
                p1++;
-             
+
                /* seek to end of size */
                p2=strchr(p1, '+');
                if (p2==NULL) {
                  DBG_ERROR(AQFINTS_LOGDOMAIN, "Bad data (missing second '+')");
                  return GWEN_ERROR_BAD_DATA;
                }
-             
-               /* read message size */
-               copiedString=strndup(p1, (p2-p1));
-               assert(copiedString);
-               if (1!=sscanf(p1, "%d", &msgSize)) {
-                 DBG_ERROR(AQFINTS_LOGDOMAIN, "Bad size field [%s]", copiedString);
-                 free(copiedString);
+               if (p1==p2) {
+                 DBG_ERROR(AQFINTS_LOGDOMAIN, "Empty size field");
                  return GWEN_ERROR_BAD_DATA;
                }
-               free(copiedString);
-             
+
+               /* read message size strictly as unsigned decimal up to 64 MiB */
+               for (q=p1; q&lt;p2; q++) {
+                 int digit;
+
+                 if (*q&lt;'0' || *q&gt;'9') {
+                   DBG_ERROR(AQFINTS_LOGDOMAIN, "Bad size field");
+                   return GWEN_ERROR_BAD_DATA;
+                 }
+                 digit=(int)(*q-'0');
+                 if (msgSize&gt;((64*1024*1024)-digit)/10) {
+                   DBG_ERROR(AQFINTS_LOGDOMAIN, "Excessive size field");
+                   return GWEN_ERROR_BAD_DATA;
+                 }
+                 msgSize=(msgSize*10)+digit;
+               }
+
+               if (msgSize&lt;=0) {
+                 DBG_ERROR(AQFINTS_LOGDOMAIN, "Bad size field (%d)", msgSize);
+                 return GWEN_ERROR_BAD_DATA;
+               }
+
                return msgSize;
              }
           </content>

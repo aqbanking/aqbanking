@@ -120,7 +120,7 @@ int AQFINTS_Session_SignSegmentHbci(AQFINTS_SESSION *sess,
   }
   AQFINTS_Segment_List_Insert(segment, segmentList);
 
-  sigBuf=GWEN_Buffer_new(0, 256, 0, 1);
+  sigBuf=GWEN_Buffer_new(0, 1024, 0, 1);
   rv=_signSegments(sess, cryptParams, keyDescr, segment, segFirstToSign, segLastToSign, sigBuf);
   if (rv<0) {
     DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", rv);
@@ -160,11 +160,17 @@ int _signSegments(AQFINTS_SESSION *sess,
   rv=AQFINTS_Session_SampleDataToHash(segSigHead, segFirstToSign, segLastToSign, hashSrcBuffer);
   if (rv<0) {
     DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", rv);
+    GWEN_Buffer_free(hashSrcBuffer);
     return rv;
   }
 
+  rv=GWEN_Buffer_AllocRoom(sigBuf, 1024);
+  if (rv<0) {
+    DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", rv);
+    GWEN_Buffer_free(hashSrcBuffer);
+    return rv;
+  }
   signLen=GWEN_Buffer_GetMaxUnsegmentedWrite(sigBuf);
-  GWEN_Buffer_AllocRoom(sigBuf, 256);
   rv=AQFINTS_Session_Sign(sess, keyDescr, cryptParams,
                           (const uint8_t *) GWEN_Buffer_GetStart(hashSrcBuffer),
                           GWEN_Buffer_GetUsedBytes(hashSrcBuffer),
@@ -224,6 +230,7 @@ AQFINTS_SEGMENT *_createSigHead(AQFINTS_SESSION *sess,
   if (rv<0) {
     DBG_INFO(0, "here (%d)", rv);
     AQFINTS_Segment_free(segment);
+    return NULL;
   }
 
   return segment;
@@ -280,6 +287,7 @@ AQFINTS_SEGMENT *_createSigTail(AQFINTS_SESSION *sess,
   if (rv<0) {
     DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", rv);
     AQFINTS_Segment_free(segment);
+    return NULL;
   }
 
   return segment;

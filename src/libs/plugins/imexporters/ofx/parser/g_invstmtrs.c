@@ -234,6 +234,12 @@ int AIO_OfxGroup_INVSTMTRS_EndSubGroup(AIO_OFX_GROUP *g, AIO_OFX_GROUP *sg)
     if (!tl)
       return 0;                                  /*No list - just return*/
 
+    if (xg->accountInfo==NULL) {
+      DBG_ERROR(AQBANKING_LOGDOMAIN, "Received INVTRANLIST without account info");
+      AB_Transaction_List2_freeAll(tl);
+      return GWEN_ERROR_BAD_DATA;
+    }
+
     it=AB_Transaction_List2_First(tl);
 
     if (it) {

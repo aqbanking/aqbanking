@@ -543,6 +543,9 @@ int AQFINTS_Session_SampleAllowedTanMethods(int *ptrIntArray, int sizeIntArray, 
   AQFINTS_SEGMENT *segment;
   int numMethodsAdded=0;
 
+  if (ptrIntArray==NULL || sizeIntArray<=0)
+    return 0;
+
   segment=AQFINTS_Segment_List_First(segmentList);
   while (segment) {
     AQFINTS_SEGMENT *nextSegment;

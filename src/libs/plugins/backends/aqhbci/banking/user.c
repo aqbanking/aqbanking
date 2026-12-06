@@ -2429,7 +2429,7 @@ int AH_User_VerifyInitialKey(GWEN_CRYPT_TOKEN *ct,
     GWEN_Buffer_AppendString(msgBuffer, numBuf);
     GWEN_Buffer_AppendString(msgBuffer, "\nKey Version: ");
     snprintf(numBuf, sizeof(numBuf), "%d",
-             keyNum);
+             keyVer);
     GWEN_Buffer_AppendString(msgBuffer, numBuf);
     GWEN_Buffer_AppendString(msgBuffer, "\n\nHash from transmitted key has length ");
     snprintf(numBuf, sizeof(numBuf), "%d",

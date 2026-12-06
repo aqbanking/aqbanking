@@ -76,7 +76,7 @@ static int _import_052_001_02_read_balance(AB_IMEXPORTER *ie,
       AB_Balance_free(balance);
       return GWEN_ERROR_BAD_DATA;
     }
-    if (strcasecmp(s, "CRDT")==0)
+    if (strcasecmp(s, "DBIT")==0)
       AB_Value_Negate(val);
 
     AB_Balance_SetValue(balance, val);

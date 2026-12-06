@@ -183,6 +183,18 @@ int AH_Msg_DecryptPinTan(AH_MSG *hmsg, GWEN_DB_NODE *gr)
   AH_Msg_SetCrypterId(hmsg, crypterId);
 
   /* store new buffer inside message */
+  if (hmsg->origbuffer!=NULL) {
+    char *s=GWEN_Buffer_GetStart(hmsg->origbuffer);
+    uint32_t used=GWEN_Buffer_GetUsedBytes(hmsg->origbuffer);
+
+    if (s!=NULL && used>0) {
+      volatile unsigned char *wp=(volatile unsigned char *)s;
+
+      while (used--)
+        *wp++=0;
+    }
+    GWEN_Buffer_OverwriteContent(hmsg->origbuffer, 0);
+  }
   GWEN_Buffer_free(hmsg->origbuffer);
   hmsg->origbuffer=hmsg->buffer;
   GWEN_Buffer_Rewind(mbuf);

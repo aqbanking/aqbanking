@@ -52,6 +52,32 @@ static GWEN_BUFFER *_getDecryptedMessage(GWEN_CRYPT_KEY *sk,
  */
 
 
+static void _wipeSecretBytes(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  if (p==NULL)
+    return;
+  while (len--)
+    *p++=0;
+}
+
+
+
+static void _wipeSecretBuffer(GWEN_BUFFER *buf)
+{
+  if (buf!=NULL) {
+    char *s=GWEN_Buffer_GetStart(buf);
+    uint32_t used=GWEN_Buffer_GetUsedBytes(buf);
+
+    if (s!=NULL && used>0)
+      _wipeSecretBytes(s, (size_t)used);
+    GWEN_Buffer_OverwriteContent(buf, 0);
+  }
+}
+
+
+
 int AQFINTS_Session_DecryptSegmentHbci(AQFINTS_SESSION *sess,
                                        AQFINTS_SEGMENT *segCryptHead,
                                        AQFINTS_SEGMENT *segCryptData,
@@ -114,6 +140,7 @@ int AQFINTS_Session_DecryptSegmentHbci(AQFINTS_SESSION *sess,
                                           GWEN_Buffer_GetUsedBytes(bufDecodedMessage));
     if (rv<0) {
       DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", rv);
+      _wipeSecretBuffer(bufDecodedMessage);
       GWEN_Buffer_free(bufDecodedMessage);
       GWEN_Crypt_Key_free(key);
       AQFINTS_Segment_List_free(newSegmentList);
@@ -123,6 +150,7 @@ int AQFINTS_Session_DecryptSegmentHbci(AQFINTS_SESSION *sess,
     rv=AQFINTS_Parser_ReadSegmentListToDb(parser, newSegmentList);
     if (rv<0) {
       DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", rv);
+      _wipeSecretBuffer(bufDecodedMessage);
       GWEN_Buffer_free(bufDecodedMessage);
       GWEN_Crypt_Key_free(key);
       AQFINTS_Segment_List_free(newSegmentList);
@@ -137,6 +165,7 @@ int AQFINTS_Session_DecryptSegmentHbci(AQFINTS_SESSION *sess,
     }
     AQFINTS_Segment_List_free(newSegmentList);
 
+    _wipeSecretBuffer(bufDecodedMessage);
     GWEN_Buffer_free(bufDecodedMessage);
     GWEN_Crypt_Key_free(key);
 
@@ -161,10 +190,12 @@ GWEN_CRYPT_KEY *_getDecryptedMessageKey(AQFINTS_SESSION *sess,
   AQFINTS_CRYPTPARAMS_CRYPTALGO cryptAlgo;
   int decKeySize;
 
+  memset(bufDecKey, 0, sizeof(bufDecKey));
   lenDecKey=sizeof(bufDecKey);
   rv=AQFINTS_Session_DecryptSessionKey(sess, keyDescr, cryptParams, ptr, len, bufDecKey, &lenDecKey);
   if (rv<0) {
     DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", rv);
+    _wipeSecretBytes(bufDecKey, sizeof(bufDecKey));
     return NULL;
   }
 
@@ -180,11 +211,19 @@ GWEN_CRYPT_KEY *_getDecryptedMessageKey(AQFINTS_SESSION *sess,
   default:
     DBG_ERROR(AQFINTS_LOGDOMAIN, "Unhandled crypt algo %d (%s)", cryptAlgo,
               AQFINTS_CryptParams_CryptAlgo_toString(cryptAlgo));
+    _wipeSecretBytes(bufDecKey, sizeof(bufDecKey));
+    return NULL;
+  }
+
+  if (lenDecKey<(uint32_t)decKeySize || lenDecKey>sizeof(bufDecKey)) {
+    DBG_ERROR(AQFINTS_LOGDOMAIN, "Invalid decrypted message key size (%u, expected [%d..%lu])",
+              (unsigned int)lenDecKey, decKeySize, (unsigned long)sizeof(bufDecKey));
+    _wipeSecretBytes(bufDecKey, sizeof(bufDecKey));
     return NULL;
   }
 
   /* unpadd */
-  pKeyStart=bufDecKey+(lenDecKey-decKeySize);
+  pKeyStart=bufDecKey+(lenDecKey-(uint32_t)decKeySize);
 #if 0
   DBG_ERROR(AQFINTS_LOGDOMAIN,
             "Message key provided in message (padded key size=%d, unpadded keysize=%d, keyPos=%d):",
@@ -203,8 +242,10 @@ GWEN_CRYPT_KEY *_getDecryptedMessageKey(AQFINTS_SESSION *sess,
   default:
     DBG_ERROR(AQFINTS_LOGDOMAIN, "Unhandled crypt algo %d (%s)", cryptAlgo,
               AQFINTS_CryptParams_CryptAlgo_toString(cryptAlgo));
+    _wipeSecretBytes(bufDecKey, sizeof(bufDecKey));
     return NULL;
   }
+  _wipeSecretBytes(bufDecKey, sizeof(bufDecKey));
   if (key==NULL) {
     DBG_ERROR(AQFINTS_LOGDOMAIN, "Invalid key data in message");
     return NULL;
@@ -226,8 +267,14 @@ GWEN_BUFFER *_getDecryptedMessage(GWEN_CRYPT_KEY *sk,
   AQFINTS_CRYPTPARAMS_CRYPTALGO cryptAlgo;
 
   /* decipher message with session key */
+  if (lSource>(64*1024*1024)) {
+    DBG_ERROR(AQFINTS_LOGDOMAIN, "Encrypted message too large (%u)", (unsigned int)lSource);
+    return NULL;
+  }
   lDest=lSource+1024;                        /* maybe the size should be increased even more */
-  mbuf=GWEN_Buffer_new(0, lSource+1024, 0, 1);
+  mbuf=GWEN_Buffer_new(0, lDest, 0, 1);
+  if (mbuf==NULL)
+    return NULL;
   lDest=GWEN_Buffer_GetMaxUnsegmentedWrite(mbuf);
   rv=GWEN_Crypt_Key_Decipher(sk,
                              (const uint8_t *)pSource, lSource,
@@ -235,6 +282,7 @@ GWEN_BUFFER *_getDecryptedMessage(GWEN_CRYPT_KEY *sk,
                              &lDest);
   if (rv<0) {
     DBG_INFO(AQFINTS_LOGDOMAIN, "Could not decipher with message key (%d)", rv);
+    _wipeSecretBuffer(mbuf);
     GWEN_Buffer_free(mbuf);
     return NULL;
   }
@@ -255,13 +303,14 @@ GWEN_BUFFER *_getDecryptedMessage(GWEN_CRYPT_KEY *sk,
   default:
     DBG_ERROR(AQFINTS_LOGDOMAIN, "Unhandled crypt algo %d (%s)", cryptAlgo,
               AQFINTS_CryptParams_CryptAlgo_toString(cryptAlgo));
+    _wipeSecretBuffer(mbuf);
     GWEN_Buffer_free(mbuf);
     return NULL;
   }
 
   if (rv) {
     DBG_ERROR(AQFINTS_LOGDOMAIN, "Error unpadding this message (%d)", rv);
-    GWEN_Buffer_Dump(mbuf, 2);
+    _wipeSecretBuffer(mbuf);
     GWEN_Buffer_free(mbuf);
     return NULL;
   }
