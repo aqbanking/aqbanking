@@ -216,6 +216,7 @@
       memset 
       strcasecmp 
       strdup 
+      strndup
       strerror 
       snprintf
     </checkfunctions>
