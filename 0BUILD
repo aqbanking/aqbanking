@@ -182,18 +182,13 @@
       </ifVarMatches>
 
       <ifVarHasValue name="option_backends" value="aqebics" >
-        <dep id="xmlsec" name="xmlsec1" minversion="1.0.0" required="TRUE" />
         <dep id="xml" name="libxml-2.0" required="TRUE" />
-        <dep id="xslt" name="libxslt" required="TRUE" />
         <dep id="zlib" name="zlib" required="TRUE" />
       </ifVarHasValue>
+
+      <dep id="gmp" name="gmp" required="TRUE" />
       
     </dependencies>
-  
-
-    <checklibs>
-      <lib id="gmp" name="gmp" function="__gmpz_init" />
-    </checklibs>
 
 
     <!-- symbol visibility -->
@@ -221,6 +216,7 @@
       memset 
       strcasecmp 
       strdup 
+      strndup
       strerror 
       snprintf
     </checkfunctions>

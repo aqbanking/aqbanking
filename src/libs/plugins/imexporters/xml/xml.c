@@ -25,6 +25,7 @@
 #include <gwenhywfar/gui.h>
 #include <gwenhywfar/inherit.h>
 #include <gwenhywfar/xml2db.h>
+#include <gwenhywfar/text.h>
 
 
 
@@ -91,28 +92,6 @@ static void _transformValue(GWEN_DB_NODE *dbData, const char *varNameValue, cons
  */
 
 
-
-#ifndef strndup
-static char *my_strndup(const char *src, size_t n)
-{
-  int len;
-
-  len=strlen(src);
-  if (len<n)
-    return strdup(src);
-  else {
-    char *cpy;
-
-    cpy=(char *) malloc(n+1);
-    assert(cpy);
-    memmove(cpy, src, n);
-    cpy[n]=0;
-    return cpy;
-  }
-}
-
-#define strndup my_strndup
-#endif
 
 AB_IMEXPORTER *AB_ImExporterXML_new(AB_BANKING *ab)
 {
@@ -770,7 +749,7 @@ void handleTransactionDetails(AB_TRANSACTION *t, const char *sDetails)
   if (s>sStart) {
     char *sCopy;
 
-    sCopy=strndup(sStart, s-sStart);
+    sCopy=GWEN_Text_strndup(sStart, s-sStart);
     assert(sCopy);
     AB_Transaction_SetTransactionKey(t, sCopy);
     free(sCopy);
@@ -787,7 +766,7 @@ void handleTransactionDetails(AB_TRANSACTION *t, const char *sDetails)
     char *sCopy;
     int num=0;
 
-    sCopy=strndup(sStart, s-sStart);
+    sCopy=GWEN_Text_strndup(sStart, s-sStart);
     assert(sCopy);
     if (1!=sscanf(sCopy, "%d", &num)) {
       DBG_WARN(AQBANKING_LOGDOMAIN, "Transaction details with invalid code (2nd element) in \"%s\", ignoring", sDetails);
@@ -807,7 +786,7 @@ void handleTransactionDetails(AB_TRANSACTION *t, const char *sDetails)
   if (s>sStart) {
     char *sCopy;
 
-    sCopy=strndup(sStart, s-sStart);
+    sCopy=GWEN_Text_strndup(sStart, s-sStart);
     assert(sCopy);
     AB_Transaction_SetPrimanota(t, sCopy);
     free(sCopy);

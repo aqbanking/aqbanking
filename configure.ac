@@ -9,6 +9,19 @@ AC_CONFIG_SRCDIR([README])
 AC_CONFIG_HEADERS([config.h])
 AC_CONFIG_MACRO_DIRS([m4])
 
+dnl MSVC has no <strings.h>; its <string.h> provides the same functions
+dnl under other names.
+AH_BOTTOM([
+#ifdef _MSC_VER
+# define strcasecmp _stricmp
+# define strncasecmp _strnicmp
+
+/* MSVC has no ssize_t. */
+# include <basetsd.h>
+typedef SSIZE_T ssize_t;
+#endif
+])
+
 
 ###-------------------------------------------------------------------------
 #
@@ -176,6 +189,49 @@ AC_GNU_SOURCE
 # Checks for programs.
 #
 AC_PROG_CC
+# MSVC lacks some POSIX headers; compat/msvc provides replacements. This
+# must precede the first header checks, which libtool runs, too.
+AC_CACHE_CHECK([whether the C compiler is MSVC], [aqb_cv_c_msvc],
+  [AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[
+#ifndef _MSC_VER
+# error not MSVC
+#endif
+]])], [aqb_cv_c_msvc=yes], [aqb_cv_c_msvc=no])])
+if test "$aqb_cv_c_msvc" = "yes"; then
+  aqb_abs_srcdir=`cd "$srcdir" && pwd`
+  CPPFLAGS="$CPPFLAGS -I$aqb_abs_srcdir/compat/msvc"
+fi
+# Import library names on Windows, for the CMake package files
+if test "$aqb_cv_c_msvc" = "yes"; then
+  AQBANKING_IMPLIB_PREFIX=""
+  AQBANKING_IMPLIB_SUFFIX=".dll.lib"
+else
+  AQBANKING_IMPLIB_PREFIX="lib"
+  AQBANKING_IMPLIB_SUFFIX=".dll.a"
+fi
+AC_SUBST(AQBANKING_IMPLIB_PREFIX)
+AC_SUBST(AQBANKING_IMPLIB_SUFFIX)
+# Prefix for the CMake package files in $libdir/cmake/<package>: relative
+# to their directory when libdir is inside the prefix, so that the
+# installation can move and native CMake on Windows sees no MSYS paths
+aqb_prefix=$prefix
+test "x$aqb_prefix" = xNONE && aqb_prefix=$ac_default_prefix
+aqb_libdir=`
+  prefix=$aqb_prefix
+  test "x$exec_prefix" = xNONE && exec_prefix=$prefix
+  eval aqb_dir="$libdir"
+  eval echo "$aqb_dir"`
+case $aqb_libdir in
+  "$aqb_prefix"/*)
+    aqb_up=`echo "${aqb_libdir#"$aqb_prefix"/}/cmake/x" | sed 's|[^/][^/]*|..|g'`
+    AQBANKING_CMAKE_PREFIX="\${CMAKE_CURRENT_LIST_DIR}/$aqb_up"
+    ;;
+  *)
+    AQBANKING_CMAKE_PREFIX=$aqb_prefix
+    ;;
+esac
+AC_SUBST(AQBANKING_CMAKE_PREFIX)
+AM_SUBST_NOTMAKE(AQBANKING_CMAKE_PREFIX)
 AC_PROG_CXX
 AC_PROG_CPP
 AC_PROG_INSTALL
@@ -201,9 +257,9 @@ AC_CHECK_PROG(ASTYLE, astyle, astyle, echo)
 # Checks for header files.
 #
 AC_HEADER_STDC
-AC_CHECK_HEADERS([fcntl.h stdlib.h string.h unistd.h locale.h])
+AC_CHECK_HEADERS([fcntl.h stdlib.h string.h locale.h])
 AC_CHECK_HEADERS([iconv.h libintl.h locale.h])
-AC_CHECK_HEADERS([assert.h ctype.h errno.h fcntl.h stdio.h stdlib.h string.h strings.h locale.h])
+AC_CHECK_HEADERS([assert.h ctype.h errno.h fcntl.h stdio.h stdlib.h string.h locale.h])
 
 
 
@@ -514,14 +570,11 @@ AC_MSG_RESULT($XMLMERGE)
 
 # Allow the user to override the gmp_libs detection here
 if test "x$gmp_libs" = "x"; then
-  AC_CHECK_LIB(gmp, __gmpz_init, [have_gmp="yes"], [have_gmp="no"])
-  AC_CHECK_HEADERS(gmp.h, [], [have_gmp="no"])
-  if test "$have_gmp" != "yes"; then
-    AC_MSG_ERROR([GMP is required, see http://swox.com/gmp])
-  else
-    gmp_libs="-lgmp"
-  fi
+  PKG_CHECK_MODULES([GMP], [gmp])
+  gmp_cflags="$GMP_CFLAGS"
+  gmp_libs="$GMP_LIBS"
 fi
+AC_SUBST(gmp_cflags)
 AC_SUBST(gmp_libs)
 
 
@@ -552,6 +605,7 @@ case "$OS_TYPE" in
     	;;
 esac
 AM_CONDITIONAL(IS_WINDOWS, [test "$OS_TYPE" = "windows"])
+AM_CONDITIONAL(IS_MSVC, [test "$aqb_cv_c_msvc" = "yes"])
 
 
 AC_ARG_ENABLE(gui-callback-for-optical-tan,
@@ -753,7 +807,7 @@ if test "$OS_TYPE" != "windows"; then
   AC_SEARCH_LIBS(gettext, intl, [], [HAVE_I18N="no"])
   i18n_libs="$LIBS"
   LIBS="$oldlibs"
-else
+elif test "$HAVE_I18N" != "no"; then
   i18n_libs="-lintl"
 fi
 
@@ -1123,16 +1177,15 @@ AC_MSG_RESULT($aqebics_datadir)
 
 ###-------------------------------------------------------------------------
 #
-# Check for xmlsec
+# Check for libxml2
 #
 if test "$with_aqebics" = "yes"; then
   AC_MSG_CHECKING(for build requirements needed by EBICS backend)
   AC_MSG_RESULT()
-  PKG_CHECK_MODULES(XMLSEC,  [xmlsec1 >= 1.0.0])
   PKG_CHECK_MODULES(LIBXML,  [libxml-2.0])
-  PKG_CHECK_MODULES(LIBXSLT, [libxslt])
-  AQEBICS_CFLAGS="$XMLSEC_CFLAGS $LIBXML_CFLAGS $LIBXSLT_CFLAGS"
-  AQEBICS_LIBS="$XMLSEC_LIBS $LIBXML_LIBS $LIBXSLT_LIBS"
+  PKG_CHECK_MODULES(ZLIB,    [zlib])
+  AQEBICS_CFLAGS="$LIBXML_CFLAGS $ZLIB_CFLAGS"
+  AQEBICS_LIBS="$LIBXML_LIBS $ZLIB_LIBS"
   AC_SUBST(AQEBICS_CFLAGS)
   AC_SUBST(AQEBICS_LIBS)
 fi
@@ -1232,16 +1285,6 @@ AC_SUBST(all_libraries)
 AC_SUBST(aqbanking_backends)
 
 
-# Adjust CFLAGS and LDFLAGS on Windows
-case "$OS_TYPE" in
-    windows)
-	# GnuCash compiles with this; maybe we need this, too?
-	#CFLAGS="${CFLAGS} -mms-bitfields"
-	LDFLAGS="${LDFLAGS} -no-undefined -mwindows"
-    ;;
-esac
-
-
 
 ###-------------------------------------------------------------------------
 #
@@ -1250,6 +1293,8 @@ esac
 
 AC_CONFIG_FILES([
   admin/Makefile
+  checks/Makefile
+  checks/consumer/Makefile
   doc/Makefile
   m4/Makefile
   src/Makefile
