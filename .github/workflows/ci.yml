@@ -299,22 +299,29 @@ jobs:
             # rewrite them in a form that lib.exe misreads.
             echo "RANLIB=:"
           } >>"$GITHUB_ENV"
-          # MSVC import libraries, headers and pkg-config files of the
-          # MinGW-built libraries, in a prefix of their own.
-          # libgwenhywfar.la lists GnuTLS, libgcrypt and libgpg-error, and
-          # libtool links them into every program, so we must prepare
-          # them as well.
           pacman -S --noconfirm --needed "${MINGW_PACKAGE_PREFIX}-tools"
+          # The modules that gwenhywfar.pc requires
+          gwen_requires=$(PKG_CONFIG_PATH="$GWEN_PREFIX/lib/pkgconfig" \
+            pkg-config --print-requires --print-requires-private gwenhywfar |
+            awk '{print $1}')
+          # MSVC import libraries, headers and pkg-config files of the
+          # MinGW-built libraries that AqBanking and Gwenhywfar require, in
+          # a prefix of their own. The .pc files of MSYS2 add the MinGW
+          # include directory, whose C library headers cl.exe cannot read.
+          # shellcheck disable=SC2086
           _gwenhywfar/.github/ci/msvc-deps.sh "$PWD/_deps" \
-            gmp xmlsec1 libxml-2.0 libxslt zlib \
-            gnutls libgcrypt gpg-error
+            gmp xmlsec1 libxml-2.0 libxslt zlib $gwen_requires
           echo "MSVC_PKG_CONFIG_PATH=$PWD/_deps/lib/pkgconfig" >>"$GITHUB_ENV"
       # The MSYS2 login profile resets PKG_CONFIG_PATH in every step, so
-      # we must pass it to ./configure.
+      # we must pass it to ./configure, and in the MSVC builds also pass
+      # the prepared pkg-config files as PKG_CONFIG_LIBDIR, so that
+      # pkg-config does not look for a module missing there in the .pc
+      # files of MSYS2.
       - name: Configure
         run: >-
           ./configure --prefix="$(cygpath -u "$RUNNER_TEMP")/aqbanking"
           PKG_CONFIG_PATH="$GWEN_PREFIX/lib/pkgconfig${MSVC_PKG_CONFIG_PATH:+:$MSVC_PKG_CONFIG_PATH}"
+          ${MSVC_PKG_CONFIG_PATH:+PKG_CONFIG_LIBDIR="$MSVC_PKG_CONFIG_PATH"}
       - name: make typedefs
         run: make typedefs
       - name: make typefiles
