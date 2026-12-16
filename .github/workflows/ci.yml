@@ -133,11 +133,15 @@ jobs:
           path: _gwenhywfar
           sparse-checkout: .github/ci
           persist-credentials: false
+      - &install-gwenhywfar-deps
+        name: Install Gwenhywfar's dependencies
+        run: _gwenhywfar/.github/ci/install-deps.sh ${{ matrix.install_deps }}
+      # Both scripts can add to PKG_CONFIG_PATH through $GITHUB_ENV, which
+      # takes effect only in the next step, so we must run them in separate
+      # steps.
       - &install-deps
         name: Install dependencies
-        run: |
-          _gwenhywfar/.github/ci/install-deps.sh
-          .github/ci/install-deps.sh # aqbanking's
+        run: .github/ci/install-deps.sh
       - &enable-sanitizers
         name: Enable sanitizers
         if: ${{ matrix.sanitizer_flags }}
@@ -217,6 +221,7 @@ jobs:
       - name: Add gwbuild to PATH
         run: echo "$GWEN_PREFIX/bin" >>"$GITHUB_PATH"
       - *checkout-gwenhywfar-ci
+      - *install-gwenhywfar-deps
       - *install-deps
       # The build folder is inside the source tree and named by a relative
       # path, as in the example in README. The GUI tests are off, as in the
@@ -276,7 +281,7 @@ jobs:
           install: make git
           pacboy: >-
             toolchain:p autotools:p pkgconf:p gettext-tools:p cmake:p
-            gnutls:p libgcrypt:p libgpg-error:p
+            ${{ matrix.pacboy }}
             gmp:p libxml2:p libxslt:p xmlsec:p
       - *download-gwenhywfar
       - *unpack-gwenhywfar
