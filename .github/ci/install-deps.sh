@@ -6,7 +6,7 @@ set -eu
 case "$(uname -s)" in
   Linux)
     pkgs="autoconf automake libtool gettext pkg-config
-          libgmp-dev libxml2-dev libxmlsec1-dev libxslt1-dev"
+          libgmp-dev libxml2-dev zlib1g-dev"
     sudo apt-get update -q
     # shellcheck disable=SC2086
     sudo DEBIAN_FRONTEND=noninteractive \
@@ -14,7 +14,7 @@ case "$(uname -s)" in
     ;;
   Darwin)
     pkgs="autoconf automake libtool gettext pkgconf
-          gmp libxml2 libxmlsec1 libxslt"
+          gmp libxml2"
     # shellcheck disable=SC2086
     brew install --quiet $pkgs
     # Makefile.cvs calls "libtoolize", which Homebrew installs as
@@ -23,9 +23,8 @@ case "$(uname -s)" in
     # Homebrew's gettext keeps gettext.m4 (AM_GNU_GETTEXT) outside the
     # search path of aclocal.
     echo "ACLOCAL_PATH=$(brew --prefix gettext)/share/gettext/m4${ACLOCAL_PATH:+:$ACLOCAL_PATH}" >>"$GITHUB_ENV"
-    # libxml2 and libxslt are keg-only, so pkg-config does not find them
-    # by default.
-    pc="$(brew --prefix libxml2)/lib/pkgconfig:$(brew --prefix libxslt)/lib/pkgconfig"
+    # libxml2 is keg-only, so pkg-config does not find it by default.
+    pc="$(brew --prefix libxml2)/lib/pkgconfig"
     echo "PKG_CONFIG_PATH=$pc${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >>"$GITHUB_ENV"
     ;;
   *)

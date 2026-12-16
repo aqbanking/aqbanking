@@ -282,7 +282,7 @@ jobs:
           pacboy: >-
             toolchain:p autotools:p pkgconf:p gettext-tools:p cmake:p
             ${{ matrix.pacboy }}
-            gmp:p libxml2:p libxslt:p xmlsec:p
+            gmp:p libxml2:p zlib:p
       - *download-gwenhywfar
       - *unpack-gwenhywfar
       - name: Bootstrap
@@ -315,7 +315,7 @@ jobs:
           # include directory, whose C library headers cl.exe cannot read.
           # shellcheck disable=SC2086
           _gwenhywfar/.github/ci/msvc-deps.sh "$PWD/_deps" \
-            gmp xmlsec1 libxml-2.0 libxslt zlib $gwen_requires
+            gmp libxml-2.0 zlib $gwen_requires
           echo "MSVC_PKG_CONFIG_PATH=$PWD/_deps/lib/pkgconfig" >>"$GITHUB_ENV"
       # The MSYS2 login profile resets PKG_CONFIG_PATH in every step, so
       # we must pass it to ./configure, and in the MSVC builds also pass
