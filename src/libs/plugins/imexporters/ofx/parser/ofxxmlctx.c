@@ -435,11 +435,23 @@ int AIO_OfxXmlCtx_EndTag(GWEN_XML_CONTEXT *ctx, int closing)
         gParent=AIO_OfxGroup_GetParent(g);
         xctx->currentGroup=gParent;
         if (gParent) {
+          int srv;
+
           DBG_INFO(AQBANKING_LOGDOMAIN,
                    "Calling %s->EndSubGroup(%s)",
                    AIO_OfxGroup_GetGroupName(gParent),
                    AIO_OfxGroup_GetGroupName(g));
-          AIO_OfxGroup_EndSubGroup(gParent, g);
+          srv=AIO_OfxGroup_EndSubGroup(gParent, g);
+          if (srv<0 && srv!=GWEN_ERROR_NOT_IMPLEMENTED) {
+            DBG_INFO(AQBANKING_LOGDOMAIN,
+                     "Error in EndSubGroup(%s, %s): %d",
+                     AIO_OfxGroup_GetGroupName(gParent),
+                     AIO_OfxGroup_GetGroupName(g),
+                     srv);
+            AIO_OfxGroup_free(g);
+            GWEN_XmlCtx_DecDepth(ctx);
+            return srv;
+          }
         }
         AIO_OfxGroup_free(g);
         GWEN_XmlCtx_DecDepth(ctx);

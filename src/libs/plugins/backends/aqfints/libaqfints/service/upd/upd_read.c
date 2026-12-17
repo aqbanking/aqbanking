@@ -247,11 +247,15 @@ void readAccountDataLimit(AQFINTS_ACCOUNTDATA *accountData, GWEN_DB_NODE *db)
 
         sCurrency=GWEN_DB_GetCharValue(dbBtg, "currency", 0, NULL);
         val=AB_Value_fromString(s);
-        assert(val);
-        if (sCurrency && *sCurrency)
-          AB_Value_SetCurrency(val, sCurrency);
-        AQFINTS_AccountData_SetLimitValue(accountData, val);
-        AB_Value_free(val);
+        if (val==NULL) {
+          DBG_WARN(AQFINTS_LOGDOMAIN, "Ignoring invalid account limit value [%s]", s);
+        }
+        else {
+          if (sCurrency && *sCurrency)
+            AB_Value_SetCurrency(val, sCurrency);
+          AQFINTS_AccountData_SetLimitValue(accountData, val);
+          AB_Value_free(val);
+        }
       }
 
       i=GWEN_DB_GetIntValue(dbLimit, "days", 0, 0);
@@ -291,13 +295,17 @@ AQFINTS_UPDJOB *readUpdJob(GWEN_DB_NODE *db)
 
     sCurrency=GWEN_DB_GetCharValue(db, "limitCurrency", 0, NULL);
     val=AB_Value_fromString(s);
-    assert(val);
-    if (sCurrency && *sCurrency) {
-      AB_Value_SetCurrency(val, sCurrency);
-      AQFINTS_UpdJob_SetLimitCurrency(j, sCurrency);
+    if (val==NULL) {
+      DBG_WARN(AQFINTS_LOGDOMAIN, "Ignoring invalid job limit value [%s]", s);
     }
-    AQFINTS_UpdJob_SetLimitValue(j, val);
-    AB_Value_free(val);
+    else {
+      if (sCurrency && *sCurrency) {
+        AB_Value_SetCurrency(val, sCurrency);
+        AQFINTS_UpdJob_SetLimitCurrency(j, sCurrency);
+      }
+      AQFINTS_UpdJob_SetLimitValue(j, val);
+      AB_Value_free(val);
+    }
   }
 
   return j;

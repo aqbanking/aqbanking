@@ -153,6 +153,10 @@ int _decryptMessage(AQFINTS_SESSION *sess,
   assert(dbCryptHead);
 
   keyDescr=AQFINTS_Session_ReadKeyDescrFromDbHead(dbCryptHead);
+  if (keyDescr==NULL) {
+    DBG_ERROR(AQFINTS_LOGDOMAIN, "Missing or invalid key descriptor in crypt head");
+    return GWEN_ERROR_BAD_DATA;
+  }
 
   securityProfileName=GWEN_DB_GetCharValue(dbCryptHead, "secProfile/code", 0, NULL);
   securityProfileVersion=GWEN_DB_GetIntValue(dbCryptHead, "secProfile/version", 0, 0);

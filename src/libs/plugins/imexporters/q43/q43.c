@@ -79,19 +79,37 @@ const char *AH_ImExporterQ43_GetCurrencyCode(int code)
 
 
 
+static int _q43IsDigits(const char *p, int len)
+{
+  int i;
+
+  if (p==NULL || len<0)
+    return 0;
+  for (i=0; i<len; i++) {
+    if (!isdigit((unsigned char)p[i]))
+      return 0;
+  }
+  return 1;
+}
+
+
+
 int AH_ImExporterQ43_ReadInt(const char *p, int len)
 {
   int res=0;
   int i;
 
-  for (i=0; i<len; i++) {
-    char c;
+  if (p==NULL || len<0)
+    return 0;
 
-    c=*(p++);
+  for (i=0; i<len; i++) {
+    unsigned char c;
+
+    c=(unsigned char)(*(p++));
     if (!isdigit(c))
       return res;
     res*=10;
-    res+=c-'0';
+    res+=(int)(c-'0');
   }
 
   return res;
@@ -137,6 +155,13 @@ int AH_ImExporterQ43_ReadDocument(AB_IMEXPORTER *ie,
         return GWEN_ERROR_BAD_DATA;
       }
       p=GWEN_Buffer_GetStart(lbuf);
+      if (!_q43IsDigits(p, 2)) {
+        DBG_ERROR(AQBANKING_LOGDOMAIN, "Invalid record code");
+        AB_Transaction_free(t);
+        GWEN_Date_free(date);
+        GWEN_Buffer_free(lbuf);
+        return GWEN_ERROR_BAD_DATA;
+      }
       code=((p[0]-'0')*10)+(p[1]-'0');
       DBG_INFO(AQBANKING_LOGDOMAIN, "Got record %02d", code);
 
@@ -155,6 +180,13 @@ int AH_ImExporterQ43_ReadDocument(AB_IMEXPORTER *ie,
         }
 
         /* extract date */
+        if (!_q43IsDigits(p+6, 6)) {
+          DBG_ERROR(AQBANKING_LOGDOMAIN, "Invalid date in record %02d", code);
+          AB_Transaction_free(t);
+          GWEN_Date_free(date);
+          GWEN_Buffer_free(lbuf);
+          return GWEN_ERROR_BAD_DATA;
+        }
         y=((p[6] -'0')*10)+(p[7] -'0');
         m=((p[8] -'0')*10)+(p[9] -'0');
         d=((p[10]-'0')*10)+(p[11]-'0');
@@ -207,7 +239,10 @@ int AH_ImExporterQ43_ReadDocument(AB_IMEXPORTER *ie,
           AB_ImExporterContext_AddAccountInfo(ctx, iea);
         }
 
-        cy=((p[47]-'0')*100)+((p[48]-'0')*10)+(p[49]-'0');
+        if (_q43IsDigits(p+47, 3))
+          cy=((p[47]-'0')*100)+((p[48]-'0')*10)+(p[49]-'0');
+        else
+          cy=-1;
         currency=AH_ImExporterQ43_GetCurrencyCode(cy);
         if (!currency) {
           DBG_WARN(AQBANKING_LOGDOMAIN, "Unknown currency code %d, ignoring", cy);
@@ -248,14 +283,18 @@ int AH_ImExporterQ43_ReadDocument(AB_IMEXPORTER *ie,
         t=AB_Transaction_new();
 
         /* extract booking date */
-        y=((p[10]-'0')*10)+(p[11]-'0');
-        m=((p[12]-'0')*10)+(p[13]-'0');
-        d=((p[14]-'0')*10)+(p[15]-'0');
-        if (y>YEAR_2000_CUTOFF)
-          y+=1900;
+        if (_q43IsDigits(p+10, 6)) {
+          y=((p[10]-'0')*10)+(p[11]-'0');
+          m=((p[12]-'0')*10)+(p[13]-'0');
+          d=((p[14]-'0')*10)+(p[15]-'0');
+          if (y>YEAR_2000_CUTOFF)
+            y+=1900;
+          else
+            y+=2000;
+          da=GWEN_Date_fromGregorian(y, m, d);
+        }
         else
-          y+=2000;
-        da=GWEN_Date_fromGregorian(y, m, d);
+          da=NULL;
         if (da==NULL) {
           DBG_WARN(AQBANKING_LOGDOMAIN, "Invalid booking date in record %02d, ignoring", code);
         }
@@ -265,14 +304,18 @@ int AH_ImExporterQ43_ReadDocument(AB_IMEXPORTER *ie,
         }
 
         /* extract valuta date */
-        y=((p[16]-'0')*10)+(p[17]-'0');
-        m=((p[18]-'0')*10)+(p[19]-'0');
-        d=((p[20]-'0')*10)+(p[21]-'0');
-        if (y>YEAR_2000_CUTOFF)
-          y+=1900;
+        if (_q43IsDigits(p+16, 6)) {
+          y=((p[16]-'0')*10)+(p[17]-'0');
+          m=((p[18]-'0')*10)+(p[19]-'0');
+          d=((p[20]-'0')*10)+(p[21]-'0');
+          if (y>YEAR_2000_CUTOFF)
+            y+=1900;
+          else
+            y+=2000;
+          da=GWEN_Date_fromGregorian(y, m, d);
+        }
         else
-          y+=2000;
-        da=GWEN_Date_fromGregorian(y, m, d);
+          da=NULL;
         if (da==NULL) {
           DBG_WARN(AQBANKING_LOGDOMAIN, "Invalid valuta date in record %02d, ignoring", code);
         }
@@ -364,6 +407,15 @@ int AH_ImExporterQ43_ReadDocument(AB_IMEXPORTER *ie,
       case 88: {
         int numrecs;
 
+        if (size<26) {
+          DBG_ERROR(AQBANKING_LOGDOMAIN,
+                    "Record %02d too short (%d bytes)",
+                    code, GWEN_Buffer_GetUsedBytes(lbuf));
+          AB_Transaction_free(t);
+          GWEN_Date_free(date);
+          GWEN_Buffer_free(lbuf);
+          return GWEN_ERROR_BAD_DATA;
+        }
         numrecs=AH_ImExporterQ43_ReadInt(p+20, 6);
         if (numrecs!=records) {
           DBG_ERROR(AQBANKING_LOGDOMAIN,

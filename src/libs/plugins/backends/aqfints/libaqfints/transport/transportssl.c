@@ -368,6 +368,24 @@ int transportSendMessage(AQFINTS_TRANSPORT *trans, const char *ptrBuffer, int le
 
 
 
+static void _wipeTransportSslBuffer(GWEN_BUFFER *buf)
+{
+  if (buf!=NULL) {
+    char *s=GWEN_Buffer_GetStart(buf);
+    uint32_t used=GWEN_Buffer_GetUsedBytes(buf);
+
+    if (s!=NULL && used>0) {
+      volatile unsigned char *p=(volatile unsigned char *)s;
+
+      while (used--)
+        *p++=0;
+    }
+    GWEN_Buffer_OverwriteContent(buf, 0);
+  }
+}
+
+
+
 int transportReallySendMessage(AQFINTS_TRANSPORT *trans, const char *ptrBuffer, int lenBuffer)
 {
   AQFINTS_TRANSPORT_SSL *xtrans;
@@ -383,11 +401,19 @@ int transportReallySendMessage(AQFINTS_TRANSPORT *trans, const char *ptrBuffer, 
     return GWEN_ERROR_INVALID;
   }
 
+  if (lenBuffer<0 || (lenBuffer>0 && ptrBuffer==NULL)) {
+    DBG_ERROR(AQFINTS_LOGDOMAIN, "Invalid message buffer");
+    return GWEN_ERROR_INVALID;
+  }
+
   /* base64 encode */
-  tbuf=GWEN_Buffer_new(0, lenBuffer, 0, 1);
+  tbuf=GWEN_Buffer_new(0, (uint32_t)lenBuffer, 0, 1);
+  if (tbuf==NULL)
+    return GWEN_ERROR_MEMORY_FULL;
   rv=GWEN_Base64_Encode((const unsigned char *)ptrBuffer, lenBuffer, tbuf, 0);
   if (rv<0) {
     DBG_INFO(AQFINTS_LOGDOMAIN, "Could not BASE64 encode data (%d)", rv);
+    _wipeTransportSslBuffer(tbuf);
     GWEN_Buffer_free(tbuf);
     return rv;
   }
@@ -398,9 +424,11 @@ int transportReallySendMessage(AQFINTS_TRANSPORT *trans, const char *ptrBuffer, 
                                  GWEN_Buffer_GetUsedBytes(tbuf));
   if (rv<0) {
     DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", rv);
+    _wipeTransportSslBuffer(tbuf);
     GWEN_Buffer_free(tbuf);
     return rv;
   }
+  _wipeTransportSslBuffer(tbuf);
   GWEN_Buffer_free(tbuf);
 
   DBG_INFO(AQFINTS_LOGDOMAIN, "Message sent.");

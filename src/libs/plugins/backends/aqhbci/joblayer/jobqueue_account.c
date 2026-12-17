@@ -337,7 +337,6 @@ void _matchAccountsWithStoredAccountsAndAssignStoredId(AB_PROVIDER *pro, AB_ACCO
     int rv;
 
     ab=AB_Provider_GetBanking(pro);
-    accountSpecList=AB_AccountSpec_List_new();
     rv=AB_Banking_GetAccountSpecList(ab, &accountSpecList);
     if (rv<0) {
       DBG_INFO(AQHBCI_LOGDOMAIN, "No account spec list");
