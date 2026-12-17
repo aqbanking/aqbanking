@@ -349,8 +349,16 @@ GWEN_BUFFER *_getDecryptedMessage(GWEN_CRYPT_KEY *sk, int rxhProtocol, const uin
 
 
   /* decipher message with session key */
-  lDest=lSource+1024;                        /* maybe the size should be increased even more */
+  if (lSource>(0xffffffffU-1024U)) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Encrypted message too large (%u bytes)", lSource);
+    return NULL;
+  }
+  lDest=lSource+1024U;                       /* maybe the size should be increased even more */
   mbuf=GWEN_Buffer_new(0, lDest, 0, 1);
+  if (mbuf==NULL) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Out of memory allocating decryption buffer (%u bytes)", lDest);
+    return NULL;
+  }
   rv=GWEN_Crypt_Key_Decipher(sk,
                              (const uint8_t *)pSource, lSource,
                              (uint8_t *)GWEN_Buffer_GetPosPointer(mbuf),
@@ -374,25 +382,13 @@ GWEN_BUFFER *_getDecryptedMessage(GWEN_CRYPT_KEY *sk, int rxhProtocol, const uin
     rv=GWEN_Padd_UnpaddWithZka(mbuf);
     break;
   default:
+    GWEN_Buffer_free(mbuf);
     return NULL;
   }
   if (rv) {
-    uint8_t *keyData;
-    uint32_t  keyLen;
-
-    DBG_ERROR(AQHBCI_LOGDOMAIN, "Error unpadding message (%d), details follow", rv);
-    keyData=GWEN_Crypt_KeySym_GetKeyDataPtr(sk);
-    keyLen=GWEN_Crypt_KeySym_GetKeyDataLen(sk);
-    DBG_ERROR(AQHBCI_LOGDOMAIN, "Key data (rxhProtocol: %d):", rxhProtocol);
-    GWEN_Text_LogString((const char *) keyData, keyLen, AQHBCI_LOGDOMAIN, GWEN_LoggerLevel_Error);
-
-    DBG_ERROR(AQHBCI_LOGDOMAIN, "Encrypted data:");
-    GWEN_Text_LogString((const char *) pSource, lSource, AQHBCI_LOGDOMAIN, GWEN_LoggerLevel_Error);
-
-    DBG_ERROR(AQHBCI_LOGDOMAIN, "Decrypted data (after unpadding):");
-    GWEN_Text_LogString(GWEN_Buffer_GetStart(mbuf),
-                        GWEN_Buffer_GetUsedBytes(mbuf),
-                        AQHBCI_LOGDOMAIN, GWEN_LoggerLevel_Error);
+    DBG_ERROR(AQHBCI_LOGDOMAIN,
+              "Error unpadding message (%d, rxhProtocol=%d, cipherLen=%u, plainLen=%u)",
+              rv, rxhProtocol, lSource, GWEN_Buffer_GetUsedBytes(mbuf));
     GWEN_Buffer_free(mbuf);
     return NULL;
   }

@@ -14,6 +14,7 @@
 
 
 void AH_Job_Commit_Key(AH_JOB *j, GWEN_DB_NODE *dbRd);
+void AH_Job_Commit_KeyWithSecurity(AH_JOB *j, GWEN_DB_NODE *dbRd, GWEN_DB_NODE *dbSecurity);
 
 
 

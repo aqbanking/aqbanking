@@ -40,6 +40,7 @@
 #include <gwenhywfar/syncio_file.h>
 
 #include <assert.h>
+#include <limits.h>
 #include <unistd.h>
 #include <sys/stat.h>
 #include <errno.h>
@@ -371,46 +372,57 @@ GWEN_DIALOG *AB_Banking_GetNewUserDialog(AB_BANKING *ab,
 
 void AB_Banking_LogMsgForJobId(const AB_BANKING *ab, uint32_t jobId, const char *fmt, ...)
 {
-  if (jobId>0) {
+  if (ab && fmt && jobId>0) {
     GWEN_BUFFER *bf;
     va_list list;
     char *p;
-    int maxUnsegmentedWrite;
+    uint32_t maxUnsegmentedWrite;
     int rv;
 
     bf=GWEN_Buffer_new(0, 256, 0, 1);
+    if (bf==NULL)
+      return;
 
     maxUnsegmentedWrite=GWEN_Buffer_GetMaxUnsegmentedWrite(bf);
     p=GWEN_Buffer_GetStart(bf)+GWEN_Buffer_GetPos(bf);
 
     /* prepare list for va_arg */
     va_start(list, fmt);
-    rv=vsnprintf(p, maxUnsegmentedWrite, fmt, list);
+    rv=vsnprintf(p, (size_t)maxUnsegmentedWrite, fmt, list);
+    va_end(list);
     if (rv<0) {
-      DBG_ERROR(GWEN_LOGDOMAIN, "Error on vnsprintf (%d)", rv);
+      DBG_ERROR(GWEN_LOGDOMAIN, "Error on vsnprintf (%d)", rv);
       GWEN_Buffer_free(bf);
-      va_end(list);
       return;
     }
-    else if (rv>=maxUnsegmentedWrite) {
-      GWEN_Buffer_AllocRoom(bf, rv+1);
-      maxUnsegmentedWrite=GWEN_Buffer_GetMaxUnsegmentedWrite(bf);
-      p=GWEN_Buffer_GetStart(bf)+GWEN_Buffer_GetPos(bf);
-      rv=vsnprintf(p, maxUnsegmentedWrite, fmt, list);
-      if (rv<0) {
-        DBG_ERROR(GWEN_LOGDOMAIN, "Error on vnsprintf (%d)", rv);
+    else if ((uint32_t)rv>=maxUnsegmentedWrite) {
+      if (rv==INT_MAX || GWEN_Buffer_AllocRoom(bf, (uint32_t)rv+1)<0) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Error allocating room for log message (%d)", rv);
         GWEN_Buffer_free(bf);
-        va_end(list);
+        return;
+      }
+      maxUnsegmentedWrite=GWEN_Buffer_GetMaxUnsegmentedWrite(bf);
+      if ((uint32_t)rv>=maxUnsegmentedWrite) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Insufficient room for log message (%d >= %u)", rv, maxUnsegmentedWrite);
+        GWEN_Buffer_free(bf);
+        return;
+      }
+      p=GWEN_Buffer_GetStart(bf)+GWEN_Buffer_GetPos(bf);
+      va_start(list, fmt);
+      rv=vsnprintf(p, (size_t)maxUnsegmentedWrite, fmt, list);
+      va_end(list);
+      if (rv<0 || (uint32_t)rv>=maxUnsegmentedWrite) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Error on vsnprintf retry (%d)", rv);
+        GWEN_Buffer_free(bf);
         return;
       }
     }
     if (rv>0) {
-      GWEN_Buffer_IncrementPos(bf, rv);
+      GWEN_Buffer_IncrementPos(bf, (uint32_t)rv);
       GWEN_Buffer_AdjustUsedBytes(bf);
       _logMsgForJobId(ab, jobId, GWEN_Buffer_GetStart(bf));
     }
     GWEN_Buffer_free(bf);
-    va_end(list);
   }
 }
 
@@ -418,13 +430,17 @@ void AB_Banking_LogMsgForJobId(const AB_BANKING *ab, uint32_t jobId, const char 
 
 void AB_Banking_LogCmdInfoMsgForJob(const AB_BANKING *ab, const AB_TRANSACTION *t, uint32_t jid, const char *msg)
 {
-  if (jid>0) {
+  if (ab && jid>0) {
     GWEN_BUFFER *tbuf;
 
     tbuf=GWEN_Buffer_new(0, 64, 0, 1);
-    GWEN_Buffer_AppendString(tbuf, msg);
-    AB_Banking_AddJobInfoToBuffer(t, tbuf);
-    AB_Banking_LogMsgForJobId(ab, jid, GWEN_Buffer_GetStart(tbuf));
+    if (tbuf==NULL)
+      return;
+    if (msg)
+      GWEN_Buffer_AppendString(tbuf, msg);
+    if (t)
+      AB_Banking_AddJobInfoToBuffer(t, tbuf);
+    AB_Banking_LogMsgForJobId(ab, jid, "%s", GWEN_Buffer_GetStart(tbuf));
     GWEN_Buffer_free(tbuf);
   }
 }
@@ -483,24 +499,27 @@ void _logMsgForJobId(const AB_BANKING *ab, uint32_t jobId, const char *msg)
 
 void AB_Banking_Iso8859_1ToUtf8(const char *p, int size, GWEN_BUFFER *buf)
 {
-  while (*p) {
+  if (p==NULL || buf==NULL || (size<0 && size!=-1))
+    return;
+
+  while ((size==-1 || size>0) && *p) {
     unsigned int c;
 
-    if (!size)
-      break;
-
     c=(unsigned char)(*(p++));
-    if (c!=10) { // keep linefeed as is
+    if (size>0)
+      size--;
+    if (c!=10) { /* keep linefeed as is */
       if (c<32 || c==127)
         c=32;
       else {
         /* Dirty hack to support Unicode code points */
         /* U+00A0..U+00FF already in UTF-8 encoding. */
         /* E.g. German Umlaute from Consorsbank      */
-        unsigned int c2 = (unsigned char)(*p);
-        if ((c & ~0x01)==0xC2 && (c2 & ~0x3F)==0x80) {
+        if ((c & ~0x01)==0xC2 && (size==-1 || size>0) && (((unsigned char)(*p)) & ~0x3F)==0x80) {
           GWEN_Buffer_AppendByte(buf, c);
           c=(unsigned char)(*(p++));
+          if (size>0)
+            size--;
         }
         else if (c & 0x80) {
           GWEN_Buffer_AppendByte(buf, 0xc0 | c>>6);
@@ -509,8 +528,6 @@ void AB_Banking_Iso8859_1ToUtf8(const char *p, int size, GWEN_BUFFER *buf)
       }
     }
     GWEN_Buffer_AppendByte(buf, c);
-    if (size!=-1)
-      size--;
   } /* while */
 }
 

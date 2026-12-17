@@ -337,6 +337,29 @@ static int AH_ImExporterSEPA_Export_Pain_Setup(AB_IMEXPORTER *ie,
 
 
 
+static int _isValidXmlNcName(const char *s)
+{
+  const unsigned char *p;
+  size_t len=0;
+
+  if (s==NULL || *s=='\0')
+    return 0;
+  p=(const unsigned char *)s;
+  if (!((*p>='A' && *p<='Z') || (*p>='a' && *p<='z') || *p=='_'))
+    return 0;
+  for (; *p; p++) {
+    len++;
+    if (len>64)
+      return 0;
+    if (!((*p>='A' && *p<='Z') || (*p>='a' && *p<='z') ||
+          (*p>='0' && *p<='9') || *p=='_' || *p=='.' || *p=='-'))
+      return 0;
+  }
+  return 1;
+}
+
+
+
 int AH_ImExporterSEPA_Export(AB_IMEXPORTER *ie,
                              AB_IMEXPORTER_CONTEXT *ctx,
                              GWEN_SYNCIO *sio,
@@ -365,7 +388,7 @@ int AH_ImExporterSEPA_Export(AB_IMEXPORTER *ie,
     p=tail=(char *)s;
     for (i=0; i<3 && *tail; i++) {
       j=strtol(p, &tail, 10);
-      if (!isspace(*p) &&
+      if (!isspace((unsigned char)*p) &&
           ((*tail=='.' && tail-p==3) || (*tail=='\0' && tail-p==2)) &&
           j>0)
         doctype[i]=j;
@@ -395,7 +418,7 @@ int AH_ImExporterSEPA_Export(AB_IMEXPORTER *ie,
     GWEN_XMLNode_free(root);
     return GWEN_ERROR_INVALID;
   }
-  GWEN_XMLNode_SetProperty(documentNode, "xmlns", s);
+  AH_ImExporterSEPA_XmlSetPropertyEscaped(documentNode, "xmlns", s);
   GWEN_XMLNode_AddChild(root, documentNode);
 
   switch (doctype[0]) {
@@ -404,6 +427,11 @@ int AH_ImExporterSEPA_Export(AB_IMEXPORTER *ie,
       s="CstmrCdtTrfInitn";
     else
       s=strstr(s, "pain");
+    if (!_isValidXmlNcName(s)) {
+      DBG_ERROR(AQBANKING_LOGDOMAIN, "Invalid xmlns for pain.001");
+      GWEN_XMLNode_free(root);
+      return GWEN_ERROR_INVALID;
+    }
     topNode=GWEN_XMLNode_new(GWEN_XMLNodeTypeTag, s);
     GWEN_XMLNode_AddChild(documentNode, topNode);
     rv=AH_ImExporterSEPA_Export_Pain_001(ie, ctx, topNode, doctype, params);
@@ -413,6 +441,11 @@ int AH_ImExporterSEPA_Export(AB_IMEXPORTER *ie,
       s="CstmrDrctDbtInitn";
     else
       s=strstr(s, "pain");
+    if (!_isValidXmlNcName(s)) {
+      DBG_ERROR(AQBANKING_LOGDOMAIN, "Invalid xmlns for pain.008");
+      GWEN_XMLNode_free(root);
+      return GWEN_ERROR_INVALID;
+    }
     topNode=GWEN_XMLNode_new(GWEN_XMLNodeTypeTag, s);
     GWEN_XMLNode_AddChild(documentNode, topNode);
     rv=AH_ImExporterSEPA_Export_Pain_008(ie, ctx, topNode, doctype, params);
@@ -437,8 +470,8 @@ int AH_ImExporterSEPA_Export(AB_IMEXPORTER *ie,
       DBG_INFO(AQBANKING_LOGDOMAIN, "here (%d)", rv);
     }
     GWEN_XmlCtx_free(xmlctx);
-    GWEN_XMLNode_free(root);
   }
+  GWEN_XMLNode_free(root);
 
   /* TODO */
   return rv;
@@ -479,6 +512,50 @@ int AH_ImExporterSEPA_XmlSetCharValueEscaped(GWEN_XMLNODE *n, const char *varNam
     }
 
     GWEN_XMLNode_SetCharValue(n, varName, GWEN_Buffer_GetStart(dbuf));
+    GWEN_Buffer_free(dbuf);
+  }
+  return 0;
+}
+
+
+
+int AH_ImExporterSEPA_XmlSetCharValueByPathEscaped(GWEN_XMLNODE *n, uint32_t flags, const char *path, const char *value)
+{
+  if (value && *value) {
+    GWEN_BUFFER *dbuf;
+    int rv;
+
+    dbuf=GWEN_Buffer_new(0, 256, 0, 1);
+    rv=GWEN_Text_EscapeXmlToBuffer(value, dbuf);
+    if (rv<0) {
+      DBG_INFO(AQBANKING_LOGDOMAIN, "here (%d)", rv);
+      GWEN_Buffer_free(dbuf);
+      return rv;
+    }
+
+    GWEN_XMLNode_SetCharValueByPath(n, flags, path, GWEN_Buffer_GetStart(dbuf));
+    GWEN_Buffer_free(dbuf);
+  }
+  return 0;
+}
+
+
+
+int AH_ImExporterSEPA_XmlSetPropertyEscaped(GWEN_XMLNODE *n, const char *varName, const char *value)
+{
+  if (value && *value) {
+    GWEN_BUFFER *dbuf;
+    int rv;
+
+    dbuf=GWEN_Buffer_new(0, 256, 0, 1);
+    rv=GWEN_Text_EscapeXmlToBuffer(value, dbuf);
+    if (rv<0) {
+      DBG_INFO(AQBANKING_LOGDOMAIN, "here (%d)", rv);
+      GWEN_Buffer_free(dbuf);
+      return rv;
+    }
+
+    GWEN_XMLNode_SetProperty(n, varName, GWEN_Buffer_GetStart(dbuf));
     GWEN_Buffer_free(dbuf);
   }
   return 0;

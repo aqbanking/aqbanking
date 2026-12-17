@@ -57,8 +57,6 @@ static GWEN_BUFFER *_composeMessage(AH_MSG *hmsg,
                                     GWEN_CRYPT_KEY *ek,
                                     const uint8_t *encKey, int encKeyLen);
 
-static void _dumpDesKey(GWEN_CRYPT_KEY *sk, const char *sText);
-
 
 
 /* ------------------------------------------------------------------------------------------------
@@ -201,7 +199,6 @@ GWEN_CRYPT_KEY *_genMsgKeyAccordingToParams(const RXH_PARAMETER *rParams)
       DBG_INFO(AQHBCI_LOGDOMAIN, "Could not generate DES key");
       return NULL;
     }
-    _dumpDesKey(sk, "DES Key for message");
     break;
 
   case AH_CryptMode_Rah:
@@ -243,6 +240,24 @@ GWEN_BUFFER *_encryptMessageIntoReturnedBuffer(GWEN_CRYPT_KEY *sk, const uint8_t
 
 
 
+static void _wipeRxhKeyBuffer(GWEN_BUFFER *buf)
+{
+  if (buf!=NULL) {
+    char *s=GWEN_Buffer_GetStart(buf);
+    uint32_t used=GWEN_Buffer_GetUsedBytes(buf);
+
+    if (s!=NULL && used>0) {
+      volatile unsigned char *p=(volatile unsigned char *)s;
+
+      while (used--)
+        *p++=0;
+    }
+    GWEN_Buffer_OverwriteContent(buf, 0);
+  }
+}
+
+
+
 int _encryptMessageKey(GWEN_CRYPT_KEY *ek,
                        const RXH_PARAMETER *rParams,
                        const GWEN_CRYPT_KEY *sk,
@@ -265,31 +280,32 @@ int _encryptMessageKey(GWEN_CRYPT_KEY *ek,
     return GWEN_ERROR_GENERIC;
   }
 
-  DBG_INFO(AQHBCI_LOGDOMAIN, "Raw message key:");
-  GWEN_Text_LogString(GWEN_Buffer_GetStart(skbuf), GWEN_Buffer_GetUsedBytes(skbuf), AQHBCI_LOGDOMAIN,
-                      GWEN_LoggerLevel_Info);
-
   rv=_paddMessageKey(skbuf, rParams, GWEN_Crypt_Key_GetKeySize(ek));
   if (rv<0) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+    _wipeRxhKeyBuffer(skbuf);
+    GWEN_Buffer_free(skbuf);
     return rv;
   }
 
-  DBG_INFO(AQHBCI_LOGDOMAIN, "Padded raw message key:");
-  GWEN_Text_LogString(GWEN_Buffer_GetStart(skbuf), GWEN_Buffer_GetUsedBytes(skbuf), AQHBCI_LOGDOMAIN,
-                      GWEN_LoggerLevel_Info);
+  if (encryptionKeySizeInBytes==0 || GWEN_Buffer_GetUsedBytes(skbuf)<encryptionKeySizeInBytes) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Padded message key shorter than encryption key size (%u < %u)",
+              GWEN_Buffer_GetUsedBytes(skbuf), encryptionKeySizeInBytes);
+    _wipeRxhKeyBuffer(skbuf);
+    GWEN_Buffer_free(skbuf);
+    return GWEN_ERROR_GENERIC;
+  }
 
   elen=encryptionKeySizeInBytes;
   rv=GWEN_Crypt_Key_Encipher(ek, (const uint8_t *) GWEN_Buffer_GetStart(skbuf), elen, encKeyBufferPtr, &elen);
   if (rv<0) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+    _wipeRxhKeyBuffer(skbuf);
     GWEN_Buffer_free(skbuf);
     return rv;
   }
+  _wipeRxhKeyBuffer(skbuf);
   GWEN_Buffer_free(skbuf);
-
-  DBG_INFO(AQHBCI_LOGDOMAIN, "Message key encrypted with bank public encryption key:");
-  GWEN_Text_LogString((const char *) encKeyBufferPtr, elen, AQHBCI_LOGDOMAIN, GWEN_LoggerLevel_Info);
 
   if (elen<encryptionKeySizeInBytes) {
     uint32_t delta;
@@ -301,12 +317,9 @@ int _encryptMessageKey(GWEN_CRYPT_KEY *ek,
     memmove(encKeyBufferPtr+delta, encKeyBufferPtr, elen);
     memset(encKeyBufferPtr, 0, delta);
     elen=encryptionKeySizeInBytes;
-
-    DBG_INFO(AQHBCI_LOGDOMAIN, "Message key encrypted with bank public encryption key after inserting zeroes:");
-    GWEN_Text_LogString((const char *) encKeyBufferPtr, elen, AQHBCI_LOGDOMAIN, GWEN_LoggerLevel_Info);
   }
 
-  return elen;
+  return (int)elen;
 }
 
 
@@ -358,19 +371,6 @@ int _paddMessageKey(GWEN_BUFFER *skbuf, const RXH_PARAMETER *rParams, int encryp
     return rv;
   }
   return 0;
-}
-
-
-
-void _dumpDesKey(GWEN_CRYPT_KEY *sk, const char *sText)
-{
-  const uint8_t *p;
-  uint32_t len;
-
-  p=GWEN_Crypt_KeyDes3K_GetKeyDataPtr(sk);
-  len=GWEN_Crypt_KeyDes3K_GetKeyDataLen(sk);
-  DBG_INFO(AQHBCI_LOGDOMAIN, "%s (len=%d)", sText?sText:"KEY", len);
-  GWEN_Text_LogString((const char *)p, len, AQHBCI_LOGDOMAIN, GWEN_LoggerLevel_Info);
 }
 
 
