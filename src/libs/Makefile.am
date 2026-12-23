@@ -26,7 +26,11 @@ ab_value_test_SOURCES = ab-value-test.c
 ab_value_test_LDADD = libaqbanking.la $(gwenhywfar_libs)
 
 
-TESTS = testlib ab_value_test
+check_PROGRAMS = ab_batch_booking_test
+ab_batch_booking_test_SOURCES = ab-batch-booking-test.c
+ab_batch_booking_test_LDADD = libaqbanking.la $(gwenhywfar_libs)
+
+TESTS = testlib ab_value_test ab_batch_booking_test
 
 
 

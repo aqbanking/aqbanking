@@ -1,4 +1,3 @@
-#include <string.h>
 /***************************************************************************
     begin       : Tue Jun 03 2018
     copyright   : (C) 2020 by Martin Preuss
@@ -18,6 +17,8 @@
 #include <aqbanking/i18n_l.h>
 
 #include <gwenhywfar/gui.h>
+
+#include <string.h>
 
 
 
