@@ -999,6 +999,15 @@
       </group>
 
 
+      <group title="SEPA submission options">
+        <member name="minLeadDays" type="int">
+          <default>0</default>
+          <preset>0</preset>
+          <access>public</access>
+          <descr>Explicit local CORE minimum lead time in calendar days; 0 preserves bank limits. Only reduces a larger bank minimum, never the maximum.</descr>
+        </member>
+      </group>
+
       <group title="Identifiers" >
         <member name="uniqueId" type="uint32_t" maxlen="4">
           <default>0</default>

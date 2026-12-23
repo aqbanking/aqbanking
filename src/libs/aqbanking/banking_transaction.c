@@ -280,6 +280,13 @@ int AB_Banking_CheckTransactionAgainstLimits_Date(const AB_TRANSACTION *t, const
 
       /* check minimum setup time */
       n=AB_TransactionLimits_GetMinValueSetupTime(lim);
+      if (AB_Transaction_GetCommand(t)==AB_Transaction_CommandSepaDebitNote &&
+          AB_Transaction_GetMinLeadDays(t)>0 &&
+          AB_Transaction_GetMinLeadDays(t)<n) {
+        DBG_WARN(AQBANKING_LOGDOMAIN, "Explicit local CORE lead time override: %d to %d days",
+                 n, AB_Transaction_GetMinLeadDays(t));
+        n=AB_Transaction_GetMinLeadDays(t);
+      }
       if (n && diff<n) {
         DBG_ERROR(AQBANKING_LOGDOMAIN, "Minimum setup time violated (given %d but required min=%d)", diff, n);
         GWEN_Gui_ProgressLog2(0,

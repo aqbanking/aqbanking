@@ -25,6 +25,7 @@ static int _createJobsFromContext(AB_IMEXPORTER_CONTEXT *ctx,
                                   const AB_ACCOUNT_SPEC_LIST *accountSpecList,
                                   AB_ACCOUNT_SPEC *forcedAccount,
                                   AB_TRANSACTION_COMMAND cmd,
+                                  int minLeadDays,
                                   AB_TRANSACTION_LIST2 *jobList);
 
 
@@ -49,6 +50,7 @@ int sepaMultiJobs(AB_BANKING *ab, GWEN_DB_NODE *dbArgs, int argc, char **argv,
   AB_TRANSACTION_COMMAND cmd;
   int dryRun=0;
   int rvExec;
+  int minLeadDays;
 
   /* parse command line arguments */
   db=_readCommandLine(dbArgs, argc, argv);
@@ -67,6 +69,12 @@ int sepaMultiJobs(AB_BANKING *ab, GWEN_DB_NODE *dbArgs, int argc, char **argv,
   inFile=GWEN_DB_GetCharValue(db, "inFile", 0, 0);
   use_flash_debitnote=GWEN_DB_GetIntValue(db, "useCOR1", 0, 0);
   dryRun=GWEN_DB_GetIntValue(db, "dryRun", 0, 0);
+  minLeadDays=GWEN_DB_GetIntValue(db, "minLeadDays", 0, 0);
+  if (GWEN_DB_VariableExists(db, "minLeadDays") &&
+      (minLeadDays<1 || multisepa_type==AQBANKING_TOOL_SEPA_TRANSFERS || use_flash_debitnote)) {
+    fprintf(stderr, "ERROR: --min-lead-days requires a positive value and CORE direct debits.\n");
+    return 1;
+  }
 
   rv=AB_Banking_Init(ab);
   if (rv) {
@@ -120,7 +128,7 @@ int sepaMultiJobs(AB_BANKING *ab, GWEN_DB_NODE *dbArgs, int argc, char **argv,
 
   /* populate job list */
   jobList=AB_Transaction_List2_new();
-  rv=_createJobsFromContext(ctx, accountSpecList, forcedAccount, cmd, jobList);
+  rv=_createJobsFromContext(ctx, accountSpecList, forcedAccount, cmd, minLeadDays, jobList);
   AB_ImExporterContext_free(ctx);
   if (rv<0) {
     DBG_INFO(0, "Error (%d)", rv);
@@ -301,6 +309,17 @@ GWEN_DB_NODE *_readCommandLine(GWEN_DB_NODE *dbArgs, int argc, char **argv)
       "If given, use COR1 variant of debit notes (faster), otherwise CORE (slower)"     /* long description */
     },
     {
+      GWEN_ARGS_FLAGS_HAS_ARGUMENT,
+      GWEN_ArgsType_Int,
+      "minLeadDays",
+      0,
+      1,
+      0,
+      "min-lead-days",
+      "Override local CORE minimum lead time (positive calendar days)",
+      "Override local CORE minimum lead time (positive calendar days)"
+    },
+    {
       0, /* flags */
       GWEN_ArgsType_Int,            /* type */
       "dryRun",                     /* name */
@@ -342,6 +361,7 @@ int _createJobsFromContext(AB_IMEXPORTER_CONTEXT *ctx,
                            const AB_ACCOUNT_SPEC_LIST *accountSpecList,
                            AB_ACCOUNT_SPEC *forcedAccount,
                            AB_TRANSACTION_COMMAND cmd,
+                           int minLeadDays,
                            AB_TRANSACTION_LIST2 *jobList)
 {
   AB_IMEXPORTER_ACCOUNTINFO *iea;
@@ -432,6 +452,7 @@ int _createJobsFromContext(AB_IMEXPORTER_CONTEXT *ctx,
         }
       }
       AB_Transaction_SetCommand(job, cmd);
+      AB_Transaction_SetMinLeadDays(job, minLeadDays);
 
       AB_Transaction_List2_PushBack(jobList, job);
       transactionLine++;
