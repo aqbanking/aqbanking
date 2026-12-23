@@ -26,7 +26,11 @@ ab_value_test_SOURCES = ab-value-test.c
 ab_value_test_LDADD = libaqbanking.la $(gwenhywfar_libs)
 
 
-TESTS = testlib ab_value_test
+check_PROGRAMS = ab_core_lead_time_test
+ab_core_lead_time_test_SOURCES = ab-core-lead-time-test.c
+ab_core_lead_time_test_LDADD = libaqbanking.la $(gwenhywfar_libs)
+
+TESTS = testlib ab_value_test ab_core_lead_time_test
 
 
 
