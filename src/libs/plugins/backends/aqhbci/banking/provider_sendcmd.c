@@ -1,3 +1,4 @@
+#include <string.h>
 /***************************************************************************
     begin       : Tue Jun 03 2018
     copyright   : (C) 2020 by Martin Preuss
@@ -143,6 +144,16 @@ int _addCommandToOutbox(AB_PROVIDER *pro, AB_USER *u, AB_ACCOUNT *a, AB_TRANSACT
                               AH_Job_GetFlags(mj));
   }
   assert(mj);
+
+  /* Do not silently downgrade an explicit collective booking request. */
+  if (AB_Transaction_GetBatchBookingRequested(t) &&
+      strcmp(AH_Job_GetName(mj), "JobSepaTransferMulti") &&
+      strcmp(AH_Job_GetName(mj), "JobSepaDebitDatedMultiCreate")) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Batch booking requires a supported SEPA multi job");
+    if (jobIsNew)
+      AH_Job_free(mj);
+    return GWEN_ERROR_NOT_AVAILABLE;
+  }
 
   if (AH_Job_GetId(mj)==0) {
     int jid;

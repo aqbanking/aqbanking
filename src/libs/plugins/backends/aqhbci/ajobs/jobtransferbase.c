@@ -212,6 +212,9 @@ int _exportTransactions(const AH_JOB *j, const AH_JOB_TRANSFERBASE *aj)
     if (aj->localInstrumentationCode)
       GWEN_DB_SetCharValue(dbProfile, GWEN_DB_FLAGS_OVERWRITE_VARS, "LocalInstrumentSEPACode", aj->localInstrumentationCode);
 
+    if (AB_Transaction_GetBatchBookingRequested(t))
+      GWEN_DB_SetIntValue(dbProfile, GWEN_DB_FLAGS_OVERWRITE_VARS, "singleBookingWanted", 0);
+
     dbuf=_exportTransactionsToBuffer(j, aj, dbProfile);
     if (dbuf==NULL) {
       GWEN_DB_Group_free(dbProfile);
@@ -1254,8 +1257,20 @@ int AH_Job_TransferBase_Prepare(AH_JOB *j, int painProfile, const char *localIns
 
     dbArgs=AH_Job_GetArguments(j);
 
-    /* set singleBookingWanted */
-    GWEN_DB_SetCharValue(dbArgs, GWEN_DB_FLAGS_OVERWRITE_VARS, "singleBookingWanted", (singleBookingAllowed)?"J":"N");
+    /* All transactions in a multi job must agree on the booking request. */
+    {
+      const AB_TRANSACTION *t=AH_Job_GetFirstTransfer(j);
+      int batch=t && AB_Transaction_GetBatchBookingRequested(t);
+      while (t) {
+        if (!!AB_Transaction_GetBatchBookingRequested(t)!=batch) {
+          DBG_ERROR(AQHBCI_LOGDOMAIN, "Conflicting batch booking requests in multi job");
+          return GWEN_ERROR_INVALID;
+        }
+        t=AB_Transaction_List_Next(t);
+      }
+      GWEN_DB_SetCharValue(dbArgs, GWEN_DB_FLAGS_OVERWRITE_VARS, "singleBookingWanted",
+                           (!batch && singleBookingAllowed)?"J":"N");
+    }
 
     /* calculate sum */
     AB_Value_free(aj->sumValues);

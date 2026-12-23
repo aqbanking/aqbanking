@@ -999,6 +999,15 @@
       </group>
 
 
+      <group title="SEPA submission options">
+        <member name="batchBookingRequested" type="int">
+          <default>0</default>
+          <preset>0</preset>
+          <access>public</access>
+          <descr>Request collective booking for SEPA multi jobs (0: existing default, 1: request batch booking). The bank decides how to book.</descr>
+        </member>
+      </group>
+
       <group title="Identifiers" >
         <member name="uniqueId" type="uint32_t" maxlen="4">
           <default>0</default>
