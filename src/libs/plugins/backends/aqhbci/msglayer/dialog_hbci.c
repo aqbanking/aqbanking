@@ -176,8 +176,36 @@ int AH_Dialog_RecvMessage_Hbci(AH_DIALOG *dlg, AH_MSG **pMsg)
 
   /* read message size */
   *p2=0;
-  if (1!=sscanf(p1, "%d", &msgSize)) {
-    DBG_ERROR(AQHBCI_LOGDOMAIN, "Bad size field [%s]", p1);
+  if (*p1==0) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Empty size field");
+    GWEN_Buffer_free(tbuf);
+    return GWEN_ERROR_BAD_DATA;
+  }
+  else {
+    const char *q;
+    int parsedSize=0;
+
+    for (q=p1; *q; q++) {
+      int digit;
+
+      if (*q<'0' || *q>'9') {
+        DBG_ERROR(AQHBCI_LOGDOMAIN, "Bad size field [%s]", p1);
+        GWEN_Buffer_free(tbuf);
+        return GWEN_ERROR_BAD_DATA;
+      }
+      digit=(int)(*q-'0');
+      if (parsedSize>((64*1024*1024)-digit)/10) {
+        DBG_ERROR(AQHBCI_LOGDOMAIN, "Excessive size field [%s]", p1);
+        GWEN_Buffer_free(tbuf);
+        return GWEN_ERROR_BAD_DATA;
+      }
+      parsedSize=(parsedSize*10)+digit;
+    }
+    msgSize=parsedSize;
+  }
+
+  if (msgSize<rv) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Message size smaller than header (%d < %d)", msgSize, rv);
     GWEN_Buffer_free(tbuf);
     return GWEN_ERROR_BAD_DATA;
   }
@@ -185,27 +213,34 @@ int AH_Dialog_RecvMessage_Hbci(AH_DIALOG *dlg, AH_MSG **pMsg)
   /* subtract bytes already received */
   msgSize-=rv;
 
-  /* make room for the rest of the message */
-  GWEN_Buffer_AllocRoom(tbuf, msgSize);
+  if (msgSize>0) {
+    /* make room for the rest of the message */
+    rv=GWEN_Buffer_AllocRoom(tbuf, (uint32_t)msgSize);
+    if (rv<0 || GWEN_Buffer_GetMaxUnsegmentedWrite(tbuf)<(uint32_t)msgSize) {
+      DBG_ERROR(AQHBCI_LOGDOMAIN, "Could not allocate room for message (%d bytes, rv=%d)", msgSize, rv);
+      GWEN_Buffer_free(tbuf);
+      return (rv<0)?rv:GWEN_ERROR_MEMORY_FULL;
+    }
 
-  /* receive rest of the message */
-  rv=GWEN_SyncIo_ReadForced(dlg->ioLayer,
-                            (uint8_t *)GWEN_Buffer_GetPosPointer(tbuf),
-                            msgSize);
-  if (rv<0) {
-    DBG_ERROR(AQHBCI_LOGDOMAIN, "Error reading message (%d)", rv);
-    GWEN_Buffer_free(tbuf);
-    return rv;
-  }
-  else if (rv!=msgSize) {
-    DBG_ERROR(AQHBCI_LOGDOMAIN, "EOF met");
-    GWEN_Buffer_free(tbuf);
-    return GWEN_ERROR_EOF;
-  }
+    /* receive rest of the message */
+    rv=GWEN_SyncIo_ReadForced(dlg->ioLayer,
+                              (uint8_t *)GWEN_Buffer_GetPosPointer(tbuf),
+                              (uint32_t)msgSize);
+    if (rv<0) {
+      DBG_ERROR(AQHBCI_LOGDOMAIN, "Error reading message (%d)", rv);
+      GWEN_Buffer_free(tbuf);
+      return rv;
+    }
+    else if (rv!=msgSize) {
+      DBG_ERROR(AQHBCI_LOGDOMAIN, "EOF met");
+      GWEN_Buffer_free(tbuf);
+      return GWEN_ERROR_EOF;
+    }
 
-  /* advance pointer and counter in buffer */
-  GWEN_Buffer_IncrementPos(tbuf, msgSize);
-  GWEN_Buffer_AdjustUsedBytes(tbuf);
+    /* advance pointer and counter in buffer */
+    GWEN_Buffer_IncrementPos(tbuf, (uint32_t)msgSize);
+    GWEN_Buffer_AdjustUsedBytes(tbuf);
+  }
 
   /* create message and assign the buffer */
   msg=AH_Msg_new(dlg);

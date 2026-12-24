@@ -263,8 +263,8 @@ int transportReceiveMessage(AQFINTS_TRANSPORT *trans, GWEN_BUFFER *buffer)
   }
 
   msgSize=AQFINTS_Transport_DetermineMessageSize(header);
-  if (msgSize<0) {
-    DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", msgSize);
+  if (msgSize<headerBytesRead || msgSize>(64*1024*1024)) {
+    DBG_INFO(AQFINTS_LOGDOMAIN, "Bad or excessive message size (%d)", msgSize);
     GWEN_Gui_ProgressLog(0,
                          GWEN_LoggerLevel_Error,
                          I18N("Unparsable message received"));
@@ -274,25 +274,40 @@ int transportReceiveMessage(AQFINTS_TRANSPORT *trans, GWEN_BUFFER *buffer)
   /* subtract bytes already received */
   remainder=msgSize-headerBytesRead;
 
-  /* make room for the rest of the message */
-  GWEN_Buffer_AllocRoom(buffer, msgSize);
+  /* make room for the message */
+  rv=GWEN_Buffer_AllocRoom(buffer, (uint32_t)msgSize);
+  if (rv<0 || GWEN_Buffer_GetMaxUnsegmentedWrite(buffer)<(uint32_t)msgSize) {
+    DBG_ERROR(AQFINTS_LOGDOMAIN, "Could not allocate room for message (%d bytes, rv=%d)", msgSize, rv);
+    return (rv<0)?rv:GWEN_ERROR_MEMORY_FULL;
+  }
 
-  GWEN_Buffer_AppendBytes(buffer, header, headerBytesRead);
-
-  /* receive rest of the message */
-  rv=GWEN_SyncIo_ReadForced(xtrans->ioLayer, (uint8_t *)GWEN_Buffer_GetPosPointer(buffer), remainder);
+  rv=GWEN_Buffer_AppendBytes(buffer, header, headerBytesRead);
   if (rv<0) {
-    DBG_ERROR(AQFINTS_LOGDOMAIN, "Error reading message (%d)", rv);
+    DBG_ERROR(AQFINTS_LOGDOMAIN, "Could not append header bytes (%d)", rv);
     return rv;
   }
-  else if (rv!=remainder) {
-    DBG_ERROR(AQFINTS_LOGDOMAIN, "EOF met");
-    return GWEN_ERROR_EOF;
-  }
 
-  /* advance pointer and counter in buffer */
-  GWEN_Buffer_IncrementPos(buffer, remainder);
-  GWEN_Buffer_AdjustUsedBytes(buffer);
+  if (remainder>0) {
+    if (GWEN_Buffer_GetMaxUnsegmentedWrite(buffer)<(uint32_t)remainder) {
+      DBG_ERROR(AQFINTS_LOGDOMAIN, "Insufficient room for message remainder (%d bytes)", remainder);
+      return GWEN_ERROR_MEMORY_FULL;
+    }
+
+    /* receive rest of the message */
+    rv=GWEN_SyncIo_ReadForced(xtrans->ioLayer, (uint8_t *)GWEN_Buffer_GetPosPointer(buffer), (uint32_t)remainder);
+    if (rv<0) {
+      DBG_ERROR(AQFINTS_LOGDOMAIN, "Error reading message (%d)", rv);
+      return rv;
+    }
+    else if (rv!=remainder) {
+      DBG_ERROR(AQFINTS_LOGDOMAIN, "EOF met");
+      return GWEN_ERROR_EOF;
+    }
+
+    /* advance pointer and counter in buffer */
+    GWEN_Buffer_IncrementPos(buffer, (uint32_t)remainder);
+    GWEN_Buffer_AdjustUsedBytes(buffer);
+  }
 
   return 0;
 }
