@@ -34,6 +34,24 @@
  * ------------------------------------------------------------------------------------------------
  */
 
+static void _wipeRxhEncBuf(GWEN_BUFFER *buf)
+{
+  if (buf!=NULL) {
+    char *s=GWEN_Buffer_GetStart(buf);
+    uint32_t used=GWEN_Buffer_GetUsedBytes(buf);
+
+    if (s!=NULL && used>0) {
+      volatile unsigned char *p=(volatile unsigned char *)s;
+
+      while (used--)
+        *p++=0;
+    }
+    GWEN_Buffer_OverwriteContent(buf, 0);
+  }
+}
+
+
+
 static int _paddMessageAccordingToParams(GWEN_BUFFER *buffer, const RXH_PARAMETER *rParams);
 static GWEN_CRYPT_KEY *_genMsgKeyAccordingToParams(const RXH_PARAMETER *rParams);
 static GWEN_BUFFER *_encryptMessageIntoReturnedBuffer(GWEN_CRYPT_KEY *sk, const uint8_t *msgPtr, uint32_t msgLen);
@@ -149,6 +167,8 @@ int AH_Msg_EncryptRxh(AH_MSG *hmsg)
   }
 
   /* replace existing buffer by encrypted one */
+  GWEN_Buffer_free(mbuf);
+  _wipeRxhEncBuf(hmsg->buffer);
   GWEN_Buffer_free(hmsg->buffer);
   hmsg->buffer=hbuf;
 

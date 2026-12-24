@@ -184,6 +184,8 @@ int AH_VopResult_List_HasOnlyMatches(const AH_VOP_RESULT_LIST *vrList)
 
 int AH_VopResultCode_fromString(const char *sResult)
 {
+  if (sResult==NULL)
+    return AH_VopResultCodeNone;
   if (strcasecmp(sResult, "RCVC")==0)
     return AH_VopResultCodeMatch;
   else if (strcasecmp(sResult, "RVMC")==0)

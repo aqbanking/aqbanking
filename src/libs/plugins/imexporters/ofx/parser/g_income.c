@@ -206,6 +206,7 @@ int AIO_OfxGroup_INCOME_EndSubGroup(AIO_OFX_GROUP *g, AIO_OFX_GROUP *sg)
       AB_Transaction_SetValutaDate(xg->transaction, AB_Transaction_GetValutaDate(t));
       AB_Transaction_SetDate(xg->transaction, AB_Transaction_GetDate(t));
       AB_Transaction_SetPurpose(xg->transaction, AB_Transaction_GetPurpose(t));
+      AB_Transaction_free(t);
     }
   }
   else if (strcasecmp(s, "SECID")==0) {

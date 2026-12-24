@@ -128,6 +128,7 @@ AQFINTS_SEGMENT *_createSigHead(AQFINTS_SESSION *sess, int segNum, const AQFINTS
   if (rv<0) {
     DBG_INFO(0, "here (%d)", rv);
     AQFINTS_Segment_free(segment);
+    return NULL;
   }
 
   return segment;
@@ -179,6 +180,7 @@ AQFINTS_SEGMENT *_createSigTail(AQFINTS_SESSION *sess,
   if (rv<0) {
     DBG_INFO(AQFINTS_LOGDOMAIN, "here (%d)", rv);
     AQFINTS_Segment_free(segment);
+    return NULL;
   }
 
   return segment;

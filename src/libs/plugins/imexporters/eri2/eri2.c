@@ -72,6 +72,7 @@ AB_IMEXPORTER *AB_ImExporterERI2_new(AB_BANKING *ab)
     if (rv) {
       DBG_ERROR(AQBANKING_LOGDOMAIN, "XML data file not found (%d)", rv);
       GWEN_Buffer_free(fbuf);
+      AB_ImExporter_free(ie);
       return NULL;
     }
     else {
@@ -88,6 +89,7 @@ AB_IMEXPORTER *AB_ImExporterERI2_new(AB_BANKING *ab)
                   GWEN_Buffer_GetStart(fbuf), rv);
         GWEN_XMLNode_free(xmlNode);
         GWEN_Buffer_free(fbuf);
+        AB_ImExporter_free(ie);
         return NULL;
       }
       GWEN_Buffer_free(fbuf);
@@ -115,6 +117,8 @@ void GWENHYWFAR_CB AB_ImExporterERI2_FreeData(void *bp, void *p)
   AB_IMEXPORTER_ERI2 *ieh;
 
   ieh=(AB_IMEXPORTER_ERI2 *)p;
+  if (ieh->msgEngine)
+    GWEN_MsgEngine_free(ieh->msgEngine);
   GWEN_FREE_OBJECT(ieh);
 }
 
@@ -210,6 +214,8 @@ int AB_ImExporterERI2_Import(AB_IMEXPORTER *ie,
 
 const char *AB_ImExporterERI2__StripPZero(const char *p)
 {
+  if (p==NULL)
+    return NULL;
 
   while ((*p == '0') || (*p == 'P'))
     p++;
@@ -232,7 +238,8 @@ int AB_ImExporterERI2__HandleRec1(GWEN_DB_NODE *dbT,
      can be removed when lfiller="48" does what I expect from i */
   p = GWEN_DB_GetCharValue(dbT, "localAccountNumber", 0, 0);
   p = AB_ImExporterERI2__StripPZero(p);
-  AB_Transaction_SetLocalAccountNumber(t, p);
+  if (p)
+    AB_Transaction_SetLocalAccountNumber(t, p);
 
   /* strip leading P and zeroes from remoteaccountnumber
      this CANNOT be done with lfiller="48" becaus of the P added
@@ -241,10 +248,11 @@ int AB_ImExporterERI2__HandleRec1(GWEN_DB_NODE *dbT,
   p = AB_ImExporterERI2__StripPZero(p);
 
 #ifdef ERI2DEBUG
-  printf("Remote Account Number after StripPZero is %s\n", p);
+  printf("Remote Account Number after StripPZero is %s\n", p ? p : "(null)");
 #endif
 
-  AB_Transaction_SetRemoteAccountNumber(t, p);
+  if (p)
+    AB_Transaction_SetRemoteAccountNumber(t, p);
 
   /* translate value */
   p = GWEN_DB_GetCharValue(dbT, "Amount", 0, 0);
@@ -254,8 +262,17 @@ int AB_ImExporterERI2__HandleRec1(GWEN_DB_NODE *dbT,
 
     /* divide by 100 */
     v=AB_Value_fromString(p);
+    if (v==NULL) {
+      DBG_ERROR(AQBANKING_LOGDOMAIN, "Invalid amount value [%s]", p);
+      return GWEN_ERROR_BAD_DATA;
+    }
     v2=AB_Value_fromDouble(100.0);
-    AB_Value_DivValue(v, v2);
+    if (v2==NULL || AB_Value_DivValue(v, v2)<0) {
+      DBG_ERROR(AQBANKING_LOGDOMAIN, "Error dividing amount value [%s]", p);
+      AB_Value_free(v2);
+      AB_Value_free(v);
+      return GWEN_ERROR_BAD_DATA;
+    }
     AB_Value_free(v2);
 
     AB_Value_SetCurrency(v, GWEN_DB_GetCharValue(dbT, "currency", 0, "EUR"));
@@ -349,10 +366,8 @@ int AB_ImExporterERI2__HandleRec1(GWEN_DB_NODE *dbT,
 
 void AB_ImExporterERI2__AddPurpose(AB_TRANSACTION *t, const char *s)
 {
-
-  if (strlen(s) > 0)
+  if (s && strlen(s) > 0)
     AB_Transaction_AddPurposeLine(t, s);
-
 }
 
 
@@ -403,11 +418,8 @@ int AB_ImExporterERI2__HandleRec4(GWEN_DB_NODE *dbT,
                                   GWEN_DB_NODE *dbParams,
                                   AB_TRANSACTION *t)
 {
-
   const char *p1, *p2, *p3;
   GWEN_BUFFER *pbuf;
-  char strbuf[97];
-  unsigned int strlen = 0, *ps = &strlen;
 
   pbuf = GWEN_Buffer_new(0, 96, 0, 1);
 
@@ -426,13 +438,8 @@ int AB_ImExporterERI2__HandleRec4(GWEN_DB_NODE *dbT,
   if (p3)
     GWEN_Buffer_AppendString(pbuf, p3);
 
-  strlen = GWEN_Buffer_GetUsedBytes(pbuf);
-  if (strlen) {
-    GWEN_Buffer_Rewind(pbuf);
-    GWEN_Buffer_ReadBytes(pbuf, strbuf, ps);
-    strbuf[strlen] = 0;
-    AB_ImExporterERI2__AddPurpose(t, strbuf);
-  }
+  if (GWEN_Buffer_GetUsedBytes(pbuf) > 0)
+    AB_ImExporterERI2__AddPurpose(t, GWEN_Buffer_GetStart(pbuf));
   GWEN_Buffer_free(pbuf);
   return 0;
 }
@@ -453,10 +460,12 @@ void AB_ImExporterERI2__AddTransaction(AB_IMEXPORTER_CONTEXT *ctx,
      If so add transaction there, else make new account number in context. */
   iea = AB_ImExporterContext_GetFirstAccountInfo(ctx);
   la = AB_Transaction_GetLocalAccountNumber(t);
-  assert(la);
+  if (la==NULL)
+    la = "";
   while (iea) {
-    if (strcmp(AB_ImExporterAccountInfo_GetAccountNumber(iea),
-               AB_Transaction_GetLocalAccountNumber(t))==0)
+    const char *acctNum = AB_ImExporterAccountInfo_GetAccountNumber(iea);
+
+    if (acctNum && strcmp(acctNum, la)==0)
       break;
     iea = AB_ImExporterAccountInfo_List_Next(iea);
   }
@@ -523,6 +532,11 @@ int AB_ImExporterERI2__ImportFromGroup(AB_IMEXPORTER_CONTEXT *ctx,
             return rv;
           }
           num3 = GWEN_DB_GetIntValue(dbN, "NumberOfExtraRecords", 0, 0);
+          if (num3 < 0) {
+            DBG_ERROR(AQBANKING_LOGDOMAIN, "Negative extra record count (%d)", num3);
+            AB_Transaction_free(t);
+            return GWEN_ERROR_BAD_DATA;
+          }
           for (i = 0; i < num3; i++) {
             dbN = GWEN_DB_GetNextGroup(dbN);
             if (!dbN)
@@ -549,7 +563,7 @@ int AB_ImExporterERI2__ImportFromGroup(AB_IMEXPORTER_CONTEXT *ctx,
             DBG_ERROR(AQBANKING_LOGDOMAIN,
                       "Missing records (have %d of %d)", i, num3);
             AB_Transaction_free(t);
-            return rv;
+            return GWEN_ERROR_BAD_DATA;
           }
         } /* if type 2 follows */
       } /* if any group follows */
@@ -594,6 +608,7 @@ int AB_ImExporterERI2_CheckFile(AB_IMEXPORTER *ie, const char *fname)
     /* error */
     DBG_ERROR(AQBANKING_LOGDOMAIN,
               "open(%s): %s", fname, strerror(errno));
+    GWEN_SyncIo_free(sio);
     return GWEN_ERROR_IO;
   }
 
