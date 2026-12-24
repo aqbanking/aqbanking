@@ -78,13 +78,12 @@ int AH_Control_MkPinList(AB_PROVIDER *pro,
                          GWEN_SYNCIO_FILE_FLAGS_READ |
                          GWEN_SYNCIO_FILE_FLAGS_WRITE |
                          GWEN_SYNCIO_FILE_FLAGS_UREAD |
-                         GWEN_SYNCIO_FILE_FLAGS_UWRITE |
-                         GWEN_SYNCIO_FILE_FLAGS_GREAD |
-                         GWEN_SYNCIO_FILE_FLAGS_GWRITE);
+                         GWEN_SYNCIO_FILE_FLAGS_UWRITE);
     rv=GWEN_SyncIo_Connect(sio);
     if (rv<0) {
       DBG_ERROR(0, "Error opening output file: %s",
                 strerror(errno));
+      GWEN_SyncIo_free(sio);
       return 4;
     }
   }

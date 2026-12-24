@@ -163,11 +163,22 @@ int _hashPair(const char *token, const char *pin, GWEN_BUFFER *buf)
   GWEN_MDIGEST *md;
   int rv;
 
-  /* hash token and pin */
-  md=GWEN_MDigest_Md5_new();
+  if (!token)
+    token="";
+  if (!pin)
+    pin="";
+
+  /* hash token and status/pin with unambiguous separator using SHA-256 */
+  md=GWEN_MDigest_Sha256_new();
+  if (md==NULL) {
+    DBG_ERROR(AQBANKING_LOGDOMAIN, "Could not create SHA-256 digest");
+    return GWEN_ERROR_INTERNAL;
+  }
   rv=GWEN_MDigest_Begin(md);
   if (rv==0)
     rv=GWEN_MDigest_Update(md, (const uint8_t *)token, strlen(token));
+  if (rv==0)
+    rv=GWEN_MDigest_Update(md, (const uint8_t *)"\n", 1);
   if (rv==0)
     rv=GWEN_MDigest_Update(md, (const uint8_t *)pin, strlen(pin));
   if (rv==0)
@@ -198,11 +209,21 @@ int GWENHYWFAR_CB _checkCert(GWEN_GUI *gui, const GWEN_SSLCERTDESCR *cd, GWEN_SY
   xgui=GWEN_INHERIT_GETDATA(GWEN_GUI, AB_GUI, gui);
   assert(xgui);
 
-  hash=GWEN_SslCertDescr_GetFingerPrint(cd);
+  hash=GWEN_SslCertDescr_GetFingerPrintSha512(cd);
+  if (!hash || !*hash)
+    hash=GWEN_SslCertDescr_GetFingerPrint(cd);
   status=GWEN_SslCertDescr_GetStatusText(cd);
+  if (!hash || !*hash) {
+    DBG_ERROR(AQBANKING_LOGDOMAIN, "Certificate has no fingerprint, rejecting");
+    return GWEN_ERROR_BAD_DATA;
+  }
 
   hbuf=GWEN_Buffer_new(0, 64, 0, 1);
-  _hashPair(hash, status, hbuf);
+  rv=_hashPair(hash, status?status:"", hbuf);
+  if (rv<0) {
+    GWEN_Buffer_free(hbuf);
+    return rv;
+  }
 
   /* lock certificate data */
   rv=AB_Banking_LockSharedConfig(xgui->banking, "certs");

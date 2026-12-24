@@ -2202,10 +2202,18 @@ int AH_User_VerifyInitialKey(GWEN_CRYPT_TOKEN *ct,
 
   modulus=&modBuffer[0];
   exponent=&expBuffer[0];
-  keySize=1024;
-  expLen=256;
-  GWEN_Crypt_KeyRsa_GetModulus(key, modulus, &keySize);
-  GWEN_Crypt_KeyRsa_GetExponent(key, exponent, &expLen);
+  keySize=sizeof(modBuffer);
+  expLen=sizeof(expBuffer);
+  rv=GWEN_Crypt_KeyRsa_GetModulus(key, modulus, &keySize);
+  if (rv<0 || keySize==0 || keySize>sizeof(modBuffer)) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Could not retrieve RSA modulus (%d, size=%u)", rv, keySize);
+    return 0;
+  }
+  rv=GWEN_Crypt_KeyRsa_GetExponent(key, exponent, &expLen);
+  if (rv<0 || expLen==0 || expLen>sizeof(expBuffer)) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Could not retrieve RSA exponent (%d, size=%u)", rv, expLen);
+    return 0;
+  }
   keyNum=GWEN_Crypt_Key_GetKeyNumber(key);
   keyVer=GWEN_Crypt_Key_GetKeyVersion(key);
 
@@ -2224,7 +2232,12 @@ int AH_User_VerifyInitialKey(GWEN_CRYPT_TOKEN *ct,
     keySizeForHash=128;
   }
   else {
-    keySizeForHash=keySize;
+    keySizeForHash=(uint16_t)keySize;
+  }
+  if (expLen>(uint32_t)keySizeForHash || keySize>(uint32_t)keySizeForHash) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Invalid key dimensions for hash (mod=%u, exp=%u, hashSize=%u)",
+              keySize, expLen, (unsigned int)keySizeForHash);
+    return 0;
   }
 
 
@@ -2248,15 +2261,18 @@ int AH_User_VerifyInitialKey(GWEN_CRYPT_TOKEN *ct,
 
   /* build key hash */
   {
-    int expPadBytes=keySizeForHash-expLen;
-    int modPadBytes=keySizeForHash-keySize;
+    uint32_t expPadBytes=(uint32_t)keySizeForHash-expLen;
+    uint32_t modPadBytes=(uint32_t)keySizeForHash-keySize;
 
     /* pad exponent to length of modulus */
     GWEN_BUFFER *keyBuffer;
-    keyBuffer=GWEN_Buffer_new(NULL, 2*keySize, 0, 0);
-    GWEN_Buffer_FillWithBytes(keyBuffer, 0x0, expPadBytes);
+    keyBuffer=GWEN_Buffer_new(NULL, (uint32_t)(2*keySizeForHash), 0, 0);
+    if (keyBuffer==NULL)
+      return 0;
+    if (expPadBytes>0)
+      GWEN_Buffer_FillWithBytes(keyBuffer, 0x0, expPadBytes);
     GWEN_Buffer_AppendBytes(keyBuffer, (const char *)exponent, expLen);
-    if (modPadBytes) {
+    if (modPadBytes>0) {
       GWEN_Buffer_FillWithBytes(keyBuffer, 0x0, modPadBytes);
     }
     GWEN_Buffer_AppendBytes(keyBuffer, (const char *)modulus, keySize);
@@ -2264,7 +2280,7 @@ int AH_User_VerifyInitialKey(GWEN_CRYPT_TOKEN *ct,
 
 
     if (keyHashAlgo==GWEN_Crypt_HashAlgoId_Sha256) {
-      /*SHA256*/
+      /* SHA256 */
       md=GWEN_MDigest_Sha256_new();
       DBG_INFO(AQHBCI_LOGDOMAIN, "Hash Algo for key verification is SHA256.");
     }
@@ -2276,50 +2292,43 @@ int AH_User_VerifyInitialKey(GWEN_CRYPT_TOKEN *ct,
       /* ERROR, wrong hash algo */
       DBG_ERROR(AQHBCI_LOGDOMAIN, "Hash Algorithm of Bank Public %s Key not correct! (Hash Identifier %d)", keyName,
                 keyHashAlgo);
+      GWEN_Buffer_free(keyBuffer);
       return 0;
     }
 
     GWEN_MDigest_Begin(md);
-    GWEN_MDigest_Update(md, (uint8_t *)GWEN_Buffer_GetStart(keyBuffer), 2*keySize);
+    GWEN_MDigest_Update(md, (const uint8_t *)GWEN_Buffer_GetStart(keyBuffer), GWEN_Buffer_GetUsedBytes(keyBuffer));
     GWEN_MDigest_End(md);
     mdPtr=GWEN_MDigest_GetDigestPtr(md);
     mdSize=GWEN_MDigest_GetDigestSize(md);
     GWEN_Buffer_free(keyBuffer);
   }
 
-  memset(hashString, 0, 1024);
-  for (i=0; i<GWEN_MDigest_GetDigestSize(md); i++)
+  memset(hashString, 0, sizeof(hashString));
+  for (i=0; i<(int)mdSize && ((size_t)i*3+3)<sizeof(hashString); i++)
     sprintf(hashString+3*i, "%02x ", *(mdPtr+i));
-  DBG_INFO(AQHBCI_LOGDOMAIN, "Key Hash from the Bank Public %s key: Hash Length: %d, Hash: %s", keyName, keyHashLen,
+  DBG_INFO(AQHBCI_LOGDOMAIN, "Key Hash from the Bank Public %s key: Hash Length: %u, Hash: %s", keyName, mdSize,
            hashString);
 
   if (canVerifyWithHash) {
-
-    uint16_t matchingBytes=keySize;
-
+    int hashMatches=0;
     char cardHashString[1024];
 
     /* compare hashes */
-
-    memset(cardHashString, 0, 1024);
-    for (i=0; i<keyHashLen; i++)
+    memset(cardHashString, 0, sizeof(cardHashString));
+    for (i=0; i<(int)keyHashLen && ((size_t)i*3+3)<sizeof(cardHashString); i++)
       sprintf(cardHashString+3*i, "%02x ", keyHash[i]);
-    DBG_INFO(AQHBCI_LOGDOMAIN, "Key Hash on the Card: Hash Length: %d, Hash: %s", keyHashLen, cardHashString);
+    DBG_INFO(AQHBCI_LOGDOMAIN, "Key Hash on the Card: Hash Length: %u, Hash: %s", keyHashLen, cardHashString);
 
+    if (keyHashLen==mdSize && mdSize>0) {
+      uint8_t diff=0;
 
-    if (keyHashLen==mdSize) {
-      for (i = 0; i < mdSize; i++) {
-        if (mdPtr[i] != (uint8_t) keyHash[i]) {
-          matchingBytes--;
-        }
-      }
-    }
-    else {
-      matchingBytes = 0;
+      for (i=0; i<(int)mdSize; i++)
+        diff|=(uint8_t)(mdPtr[i] ^ keyHash[i]);
+      hashMatches=(diff==0)?1:0;
     }
     GWEN_MDigest_free(md);
-    DBG_INFO(AQHBCI_LOGDOMAIN, "Hash comparison: of %d bytes %d matched", keyHashLen, matchingBytes);
-    if (matchingBytes == keySize) {
+    if (hashMatches) {
       DBG_INFO(AQHBCI_LOGDOMAIN,
                "Verified the bank's public %s key with the hash from the zka card.", keyName);
       return 1;

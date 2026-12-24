@@ -60,6 +60,8 @@ static int AH_ImExporterSEPA_CheckFile(AB_IMEXPORTER *ie, const char *fname);
 
 
 static int AH_ImExporterSEPA_XmlSetCharValueEscaped(GWEN_XMLNODE *n, const char *varName, const char *value);
+static int AH_ImExporterSEPA_XmlSetCharValueByPathEscaped(GWEN_XMLNODE *n, uint32_t flags, const char *path, const char *value);
+static int AH_ImExporterSEPA_XmlSetPropertyEscaped(GWEN_XMLNODE *n, const char *varName, const char *value);
 
 
 static int AH_ImExporterSEPA_Export_Pain_001(AB_IMEXPORTER *ie,

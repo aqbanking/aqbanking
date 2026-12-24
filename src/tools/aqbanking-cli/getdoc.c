@@ -17,13 +17,34 @@
 #include <aqbanking/types/balance.h>
 #include <aqbanking/types/document.h>
 
+#include <errno.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+#ifndef OS_WIN32
+# include <fcntl.h>
+# include <sys/stat.h>
+# include <unistd.h>
+# ifndef O_NOFOLLOW
+#  define O_NOFOLLOW 0
+# endif
+#else
+# include <sys/stat.h>
+#endif
+#ifndef PATH_MAX
+# define PATH_MAX 4096
+#endif
+
 
 #define GETDOC_FLAGS_MULTI  0x0001
 
 
+static int _isSafeDocIdFileName(const char *docId);
+static int _isAllowedDocRelPath(const char *rel);
+static int _resolveAndValidateDocPath(const AB_BANKING *ab, const char *filePath, char *resolvedOut, size_t resolvedOutSize);
 static AB_DOCUMENT_LIST2 *_getMatchingDocuments(AB_IMEXPORTER_CONTEXT *ctx, const char *wantedDocId);
-static int _ensureDocData(AB_DOCUMENT *doc);
-static int _exportDocuments(const AB_DOCUMENT_LIST2 *docList, const char *dest, uint32_t flags);
+static int _ensureDocData(const AB_BANKING *ab, AB_DOCUMENT *doc);
+static int _exportDocuments(const AB_BANKING *ab, const AB_DOCUMENT_LIST2 *docList, const char *dest, uint32_t flags);
 static int _writeDoc(const AB_DOCUMENT *doc, const char *dest, uint32_t flags);
 static GWEN_DB_NODE *_readCommandLine(GWEN_DB_NODE *dbArgs, int argc, char **argv);
 
@@ -63,9 +84,10 @@ int getDoc(AB_BANKING *ab, GWEN_DB_NODE *dbArgs, int argc, char **argv)
   /* load ctx file */
   ctxFile=GWEN_DB_GetCharValue(db, "ctxfile", 0, 0);
   rv=readContext(ctxFile, &ctx, 1);
-  if (rv<0) {
+  if (rv!=0 || ctx==NULL) {
     DBG_ERROR(0, "Error reading context (%d)", rv);
     AB_ImExporterContext_free(ctx);
+    AB_Banking_Fini(ab);
     return 3;
   }
 
@@ -74,19 +96,23 @@ int getDoc(AB_BANKING *ab, GWEN_DB_NODE *dbArgs, int argc, char **argv)
     DBG_ERROR(NULL, "No documents to export");
     AB_Document_List2_free(docList2);
     AB_ImExporterContext_free(ctx);
+    AB_Banking_Fini(ab);
     return 4;
   }
   if (AB_Document_List2_GetSize(docList2)>1 && !(flags & GETDOC_FLAGS_MULTI)) {
     DBG_ERROR(NULL, "Ambigous arguments: Multiple matching documents but no -m flag given");
     AB_Document_List2_free(docList2);
+    AB_ImExporterContext_free(ctx);
+    AB_Banking_Fini(ab);
     return 4;
   }
 
-  rv=_exportDocuments(docList2, dest, flags);
+  rv=_exportDocuments(ab, docList2, dest, flags);
   if (rv<0) {
     DBG_INFO(NULL, "Error exporting documents");
     AB_Document_List2_free(docList2);
     AB_ImExporterContext_free(ctx);
+    AB_Banking_Fini(ab);
     return 4;
   }
 
@@ -152,7 +178,168 @@ AB_DOCUMENT_LIST2 *_getMatchingDocuments(AB_IMEXPORTER_CONTEXT *ctx, const char 
 
 
 
-int _exportDocuments(const AB_DOCUMENT_LIST2 *docList, const char *dest, uint32_t flags)
+int _isSafeDocIdFileName(const char *docId)
+{
+  const unsigned char *p;
+
+  if (docId==NULL || *docId=='\0')
+    return 0;
+  if (strcmp(docId, ".")==0 || strcmp(docId, "..")==0)
+    return 0;
+  for (p=(const unsigned char *)docId; *p; p++) {
+    if (*p<0x20 || *p==0x7f || *p=='/' || *p=='\\' || *p==':')
+      return 0;
+    if (p[0]=='.' && p[1]=='.')
+      return 0;
+  }
+  return 1;
+}
+
+
+
+int _isAllowedDocRelPath(const char *rel)
+{
+  char norm[PATH_MAX];
+  size_t i;
+  const char *docsSeg;
+
+  if (rel==NULL || *rel=='\0')
+    return 0;
+  for (i=0; rel[i]!='\0'; i++) {
+    if (i+1>=sizeof(norm))
+      return 0;
+    norm[i]=(rel[i]=='\\')?'/':rel[i];
+  }
+  norm[i]='\0';
+
+  if (strstr(norm, "/../")!=NULL || strcmp(norm, "..")==0 ||
+      strncmp(norm, "../", 3)==0)
+    return 0;
+
+  /* Allow only dedicated document storage subtrees:
+   * - <dataDir>/docs/<file>
+   * - <dataDir>/backends/<backend>/.../docs/<file> (e.g. aqhbci HKECA/HKKAU e-statements)
+   * Blocks settings6/users/ conf files, shared/certs.conf, RDH keys, messages, and logs. */
+  if (strncmp(norm, "docs/", 5)==0 && norm[5]!='\0')
+    return 1;
+  if (strncmp(norm, "backends/", 9)==0) {
+    docsSeg=strstr(norm, "/docs/");
+    if (docsSeg!=NULL && docsSeg[6]!='\0')
+      return 1;
+  }
+  return 0;
+}
+
+
+
+int _resolveAndValidateDocPath(const AB_BANKING *ab, const char *filePath, char *resolvedOut, size_t resolvedOutSize)
+{
+  GWEN_BUFFER *dataDirBuf;
+  const char *dataDir;
+  const unsigned char *p;
+  const char *rel;
+  int rv;
+  char resolvedDir[PATH_MAX];
+  char resolvedFile[PATH_MAX];
+  size_t dirLen;
+  size_t fileLen;
+
+  if (ab==NULL || filePath==NULL || *filePath=='\0' || resolvedOut==NULL || resolvedOutSize==0)
+    return 0;
+  for (p=(const unsigned char *)filePath; *p; p++) {
+    if (*p<0x20 || *p==0x7f)
+      return 0;
+  }
+  if (strstr(filePath, "..")!=NULL)
+    return 0;
+
+  dataDirBuf=GWEN_Buffer_new(0, 256, 0, 1);
+  if (dataDirBuf==NULL)
+    return 0;
+  rv=AB_Banking_GetUserDataDir(ab, dataDirBuf);
+  if (rv<0) {
+    GWEN_Buffer_free(dataDirBuf);
+    return 0;
+  }
+  dataDir=GWEN_Buffer_GetStart(dataDirBuf);
+  if (!(dataDir && *dataDir)) {
+    GWEN_Buffer_free(dataDirBuf);
+    return 0;
+  }
+
+#ifndef OS_WIN32
+  if (realpath(dataDir, resolvedDir)==NULL) {
+    GWEN_Buffer_free(dataDirBuf);
+    return 0;
+  }
+  if (realpath(filePath, resolvedFile)==NULL) {
+    GWEN_Buffer_free(dataDirBuf);
+    return 0;
+  }
+  dirLen=strlen(resolvedDir);
+  while (dirLen>1 && resolvedDir[dirLen-1]=='/')
+    dirLen--;
+  if (dirLen==1 && resolvedDir[0]=='/') {
+    if (resolvedFile[0]!='/' || resolvedFile[1]=='\0') {
+      GWEN_Buffer_free(dataDirBuf);
+      return 0;
+    }
+    rel=resolvedFile+1;
+  }
+  else {
+    if (strncmp(resolvedFile, resolvedDir, dirLen)!=0 ||
+        resolvedFile[dirLen]!='/' || resolvedFile[dirLen+1]=='\0') {
+      GWEN_Buffer_free(dataDirBuf);
+      return 0;
+    }
+    rel=resolvedFile+dirLen+1;
+  }
+#else
+  if (_fullpath(resolvedDir, dataDir, sizeof(resolvedDir))==NULL) {
+    GWEN_Buffer_free(dataDirBuf);
+    return 0;
+  }
+  if (_fullpath(resolvedFile, filePath, sizeof(resolvedFile))==NULL) {
+    GWEN_Buffer_free(dataDirBuf);
+    return 0;
+  }
+  dirLen=strlen(resolvedDir);
+  while (dirLen>1 && (resolvedDir[dirLen-1]=='/' || resolvedDir[dirLen-1]=='\\')) {
+    if (dirLen==3 && resolvedDir[1]==':')
+      break;
+    dirLen--;
+  }
+  if (_strnicmp(resolvedFile, resolvedDir, dirLen)!=0) {
+    GWEN_Buffer_free(dataDirBuf);
+    return 0;
+  }
+  if (resolvedDir[dirLen-1]=='/' || resolvedDir[dirLen-1]=='\\') {
+    rel=resolvedFile+dirLen;
+  }
+  else {
+    if (resolvedFile[dirLen]!='/' && resolvedFile[dirLen]!='\\') {
+      GWEN_Buffer_free(dataDirBuf);
+      return 0;
+    }
+    rel=resolvedFile+dirLen+1;
+  }
+#endif
+
+  GWEN_Buffer_free(dataDirBuf);
+
+  if (!_isAllowedDocRelPath(rel))
+    return 0;
+
+  fileLen=strlen(resolvedFile);
+  if (fileLen>=resolvedOutSize)
+    return 0;
+  memcpy(resolvedOut, resolvedFile, fileLen+1);
+  return 1;
+}
+
+
+
+int _exportDocuments(const AB_BANKING *ab, const AB_DOCUMENT_LIST2 *docList, const char *dest, uint32_t flags)
 {
   AB_DOCUMENT_LIST2_ITERATOR *it;
 
@@ -167,15 +354,17 @@ int _exportDocuments(const AB_DOCUMENT_LIST2 *docList, const char *dest, uint32_
 
       docId=AB_Document_GetId(doc);
 
-      rv=_ensureDocData(doc);
+      rv=_ensureDocData(ab, doc);
       if (rv<0) {
         DBG_INFO(NULL, "Error ensuring data for document \"%s\"", docId?docId:"<no id>");
+        AB_Document_List2Iterator_free(it);
         return rv;
       }
 
       rv=_writeDoc(doc, dest, flags);
       if (rv<0) {
         DBG_INFO(NULL, "here (%d)", rv);
+        AB_Document_List2Iterator_free(it);
         return rv;
       }
       doc=AB_Document_List2Iterator_Next(it);
@@ -194,14 +383,19 @@ int _writeDoc(const AB_DOCUMENT *doc, const char *dest, uint32_t flags)
   const char *docId;
   int rv;
 
+  if (dest==NULL || *dest=='\0') {
+    DBG_ERROR(NULL, "Missing destination path");
+    return GWEN_ERROR_INVALID;
+  }
+
   docId=AB_Document_GetId(doc);
 
   if (flags & GETDOC_FLAGS_MULTI) {
     GWEN_BUFFER *pathBuffer;
 
     /* dest is a folder */
-    if (!(docId && *docId)) {
-      DBG_ERROR(NULL, "No id in document, SNH!");
+    if (!_isSafeDocIdFileName(docId)) {
+      DBG_ERROR(NULL, "Rejected unsafe document id \"%s\"", docId?docId:"<no id>");
       return GWEN_ERROR_BAD_DATA;
     }
 
@@ -221,6 +415,7 @@ int _writeDoc(const AB_DOCUMENT *doc, const char *dest, uint32_t flags)
       GWEN_Buffer_free(pathBuffer);
       return rv;
     }
+    GWEN_Buffer_free(pathBuffer);
     return 0;
   }
   else {
@@ -239,7 +434,7 @@ int _writeDoc(const AB_DOCUMENT *doc, const char *dest, uint32_t flags)
 
 
 
-int _ensureDocData(AB_DOCUMENT *doc)
+int _ensureDocData(const AB_BANKING *ab, AB_DOCUMENT *doc)
 {
   const uint8_t *ptrData;
   uint32_t lenData;
@@ -251,16 +446,75 @@ int _ensureDocData(AB_DOCUMENT *doc)
 
     filePath=AB_Document_GetFilePath(doc);
     if (filePath && *filePath) {
+      char resolvedPath[PATH_MAX];
       GWEN_BUFFER *dbuf;
       int rv;
+#ifndef OS_WIN32
+      int fd;
+      struct stat st;
+      char chunk[4096];
+      ssize_t nread;
+#else
+      struct _stat st;
+#endif
+
+      if (!_resolveAndValidateDocPath(ab, filePath, resolvedPath, sizeof(resolvedPath))) {
+        DBG_ERROR(NULL, "Rejected document file path outside AqBanking document directory: \"%s\"", filePath);
+        return GWEN_ERROR_BAD_DATA;
+      }
 
       dbuf=GWEN_Buffer_new(0, 256, 0, 1);
-      rv=GWEN_SyncIo_Helper_ReadFile(filePath, dbuf);
+      if (dbuf==NULL)
+        return GWEN_ERROR_MEMORY_FULL;
+
+#ifndef OS_WIN32
+      fd=open(resolvedPath, O_RDONLY | O_NOFOLLOW);
+      if (fd<0) {
+        DBG_ERROR(NULL, "Could not open source file \"%s\" (%s)", resolvedPath, strerror(errno));
+        GWEN_Buffer_free(dbuf);
+        return GWEN_ERROR_IO;
+      }
+      if (fstat(fd, &st)!=0 || !S_ISREG(st.st_mode)) {
+        DBG_ERROR(NULL, "Rejected non-regular document file \"%s\"", resolvedPath);
+        close(fd);
+        GWEN_Buffer_free(dbuf);
+        return GWEN_ERROR_BAD_DATA;
+      }
+      rv=0;
+      for (;;) {
+        nread=read(fd, chunk, sizeof(chunk));
+        if (nread<0) {
+          if (errno==EINTR)
+            continue;
+          rv=GWEN_ERROR_IO;
+          break;
+        }
+        if (nread==0)
+          break;
+        if (GWEN_Buffer_AppendBytes(dbuf, chunk, (uint32_t)nread)<0) {
+          rv=GWEN_ERROR_MEMORY_FULL;
+          break;
+        }
+      }
+      close(fd);
       if (rv<0) {
-        DBG_ERROR(NULL, "Could not read source file \"%s\" (%d)", filePath, rv);
+        DBG_ERROR(NULL, "Could not read source file \"%s\" (%d)", resolvedPath, rv);
         GWEN_Buffer_free(dbuf);
         return rv;
       }
+#else
+      if (_stat(resolvedPath, &st)!=0 || !(st.st_mode & _S_IFREG)) {
+        DBG_ERROR(NULL, "Rejected non-regular document file \"%s\"", resolvedPath);
+        GWEN_Buffer_free(dbuf);
+        return GWEN_ERROR_BAD_DATA;
+      }
+      rv=GWEN_SyncIo_Helper_ReadFile(resolvedPath, dbuf);
+      if (rv<0) {
+        DBG_ERROR(NULL, "Could not read source file \"%s\" (%d)", resolvedPath, rv);
+        GWEN_Buffer_free(dbuf);
+        return rv;
+      }
+#endif
       AB_Document_SetData(doc,
                           (const uint8_t *) GWEN_Buffer_GetStart(dbuf),
                           GWEN_Buffer_GetUsedBytes(dbuf));
