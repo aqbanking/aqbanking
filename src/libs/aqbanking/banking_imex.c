@@ -421,9 +421,7 @@ int AB_Banking_ExportToFile(AB_BANKING *ab,
                          GWEN_SYNCIO_FILE_FLAGS_READ |
                          GWEN_SYNCIO_FILE_FLAGS_WRITE |
                          GWEN_SYNCIO_FILE_FLAGS_UREAD |
-                         GWEN_SYNCIO_FILE_FLAGS_UWRITE |
-                         GWEN_SYNCIO_FILE_FLAGS_GREAD |
-                         GWEN_SYNCIO_FILE_FLAGS_GWRITE);
+                         GWEN_SYNCIO_FILE_FLAGS_UWRITE);
     rv=GWEN_SyncIo_Connect(sio);
     if (rv<0) {
       DBG_WARN(AQBANKING_LOGDOMAIN, "Failed to Connect() syncio (%d)", rv);
@@ -826,6 +824,25 @@ GWEN_DB_NODE *AB_Banking_GetImExporterProfiles(AB_BANKING *ab, const char *name)
 
 
 
+static int _isSafeImExporterPathSegment(const char *s)
+{
+  const unsigned char *p;
+
+  if (s==NULL || *s=='\0')
+    return 0;
+  if (strcmp(s, ".")==0 || strcmp(s, "..")==0)
+    return 0;
+  for (p=(const unsigned char *)s; *p; p++) {
+    if (*p<0x20 || *p==0x7f || *p=='/' || *p=='\\' || *p==':')
+      return 0;
+    if (p[0]=='.' && p[1]=='.')
+      return 0;
+  }
+  return 1;
+}
+
+
+
 int AB_Banking_SaveLocalImExporterProfile(AB_BANKING *ab,
                                           const char *imexporterName,
                                           GWEN_DB_NODE *dbProfile,
@@ -833,6 +850,17 @@ int AB_Banking_SaveLocalImExporterProfile(AB_BANKING *ab,
 {
   GWEN_BUFFER *buf;
   int rv;
+
+  if (ab==NULL || dbProfile==NULL)
+    return GWEN_ERROR_INVALID;
+  if (!_isSafeImExporterPathSegment(imexporterName)) {
+    DBG_ERROR(AQBANKING_LOGDOMAIN, "Refusing unsafe imexporter name");
+    return GWEN_ERROR_INVALID;
+  }
+  if (fname && *fname && !_isSafeImExporterPathSegment(fname)) {
+    DBG_ERROR(AQBANKING_LOGDOMAIN, "Refusing unsafe profile filename");
+    return GWEN_ERROR_INVALID;
+  }
 
   buf=GWEN_Buffer_new(0, 256, 0, 1);
 
@@ -904,7 +932,7 @@ int AB_Banking_SaveLocalImExporterProfile(AB_BANKING *ab,
     DBG_ERROR(AQBANKING_LOGDOMAIN,
               "Error writing users profile (%d)", rv);
     GWEN_Buffer_free(buf);
-    return 0;
+    return rv;
   }
   GWEN_Buffer_free(buf);
 
@@ -920,6 +948,11 @@ int AB_Banking_FindDataFileForImExporter(AB_BANKING *ab, const char *imExpName, 
   int rv;
   GWEN_STRINGLIST *sl;
 
+  if (!_isSafeImExporterPathSegment(imExpName) || !_isSafeImExporterPathSegment(fileName)) {
+    DBG_ERROR(AQBANKING_LOGDOMAIN, "Refusing unsafe imexporter name or data filename");
+    return GWEN_ERROR_INVALID;
+  }
+
   buf=GWEN_Buffer_new(0, 256, 0, 1);
   GWEN_Buffer_AppendString(buf,
                            DIRSEP
@@ -933,12 +966,13 @@ int AB_Banking_FindDataFileForImExporter(AB_BANKING *ab, const char *imExpName, 
 
 
   sl=AB_Banking_GetGlobalDataDirs();
-  assert(sl);
-
-  rv=GWEN_Directory_FindFileInPaths(sl, GWEN_Buffer_GetStart(buf), fullPathBuffer);
-  if (rv==0) {
-    GWEN_Buffer_free(buf);
-    return rv;
+  if (sl) {
+    rv=GWEN_Directory_FindFileInPaths(sl, GWEN_Buffer_GetStart(buf), fullPathBuffer);
+    GWEN_StringList_free(sl);
+    if (rv==0) {
+      GWEN_Buffer_free(buf);
+      return rv;
+    }
   }
   GWEN_Buffer_Reset(buf);
 
@@ -969,6 +1003,11 @@ int AB_Banking_FindDataFileForImExporter(AB_BANKING *ab, const char *imExpName, 
 GWEN_STRINGLIST *AB_Banking_ListDataFilesForImExporter(AB_BANKING *ab, const char *imExpName, const char *fileMask)
 {
   GWEN_STRINGLIST *slGlobalDataDirs;
+
+  if (!_isSafeImExporterPathSegment(imExpName)) {
+    DBG_ERROR(AQBANKING_LOGDOMAIN, "Refusing unsafe imexporter name");
+    return NULL;
+  }
 
   slGlobalDataDirs=AB_Banking_GetGlobalDataDirs();
   if (slGlobalDataDirs) {
@@ -1033,8 +1072,7 @@ GWEN_DB_NODE *AB_Banking_GetImExporterProfile(AB_BANKING *ab,
       const char *name;
 
       name=GWEN_DB_GetCharValue(dbProfile, "name", 0, 0);
-      assert(name);
-      if (strcasecmp(name, profileName)==0)
+      if (name && profileName && strcasecmp(name, profileName)==0)
         break;
       dbProfile=GWEN_DB_GetNextGroup(dbProfile);
     }
@@ -1081,7 +1119,10 @@ GWEN_DB_NODE *AB_Banking_FindMatchingSwiftImExporterProfile(AB_BANKING *ab,
       AB_SWIFT_DESCR *swiftDescr;
 
       name=GWEN_DB_GetCharValue(dbProfile, "name", 0, 0);
-      assert(name);
+      if (!name || !*name) {
+        dbProfile=GWEN_DB_GetNextGroup(dbProfile);
+        continue;
+      }
 
       swiftDescr=AB_SwiftDescr_FromString(name);
       if (swiftDescr) {
@@ -1135,7 +1176,10 @@ AB_SWIFT_DESCR_LIST *AB_Banking_GetSwiftDescriptorsForImExporter(AB_BANKING *ab,
       AB_SWIFT_DESCR *descr;
 
       name=GWEN_DB_GetCharValue(dbProfile, "name", 0, 0);
-      assert(name);
+      if (!name || !*name) {
+        dbProfile=GWEN_DB_GetNextGroup(dbProfile);
+        continue;
+      }
 
       descr=AB_SwiftDescr_FromString(name);
       if (descr) {

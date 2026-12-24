@@ -143,7 +143,7 @@ int AB_Banking__TransformIban(const char *iban, int len, char *newIban, int maxL
   while (j<len && i<maxLen) {
     int c;
 
-    c=toupper(*p);
+    c=toupper((unsigned char)*p);
     if (c!=' ') {
       if (c>='A' && c<='Z') {
         c=10+(c-'A');

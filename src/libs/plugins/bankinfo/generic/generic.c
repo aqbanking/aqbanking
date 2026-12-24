@@ -72,8 +72,8 @@ void GWENHYWFAR_CB AB_BankInfoPluginGENERIC_FreeData(void *bp, void *p)
 
 
 
-void AB_BankInfoPluginGENERIC__GetDataDir(AB_BANKINFO_PLUGIN *bip,
-                                          GWEN_BUFFER *pbuf)
+int AB_BankInfoPluginGENERIC__GetDataDir(AB_BANKINFO_PLUGIN *bip,
+                                         GWEN_BUFFER *pbuf)
 {
   AB_BANKINFO_PLUGIN_GENERIC *bde;
   int gotit=0;
@@ -134,8 +134,9 @@ void AB_BankInfoPluginGENERIC__GetDataDir(AB_BANKINFO_PLUGIN *bip,
   }
   if (gotit==0) {
     DBG_ERROR(AQBANKING_LOGDOMAIN, "No folder found for country \"%s\"", (bde->country)?(bde->country):"<no country>");
+    return GWEN_ERROR_NOT_FOUND;
   }
-  /*assert(gotit);*/
+  return 0;
 }
 
 
@@ -165,7 +166,11 @@ AB_BANKINFO *AB_BankInfoPluginGENERIC__ReadBankInfo(AB_BANKINFO_PLUGIN *bip,
 
   /* get path */
   pbuf=GWEN_Buffer_new(0, 256, 0, 1);
-  AB_BankInfoPluginGENERIC__GetDataDir(bip, pbuf);
+  if (AB_BankInfoPluginGENERIC__GetDataDir(bip, pbuf)<0) {
+    DBG_INFO(AQBANKING_LOGDOMAIN, "BankInfo data directory not available");
+    GWEN_Buffer_free(pbuf);
+    return NULL;
+  }
   GWEN_Buffer_AppendString(pbuf, DIRSEP "banks.data");
 
   sio=GWEN_SyncIo_File_new(GWEN_Buffer_GetStart(pbuf), GWEN_SyncIo_File_CreationMode_OpenExisting);
@@ -239,7 +244,11 @@ AB_BANKINFO *AB_BankInfoPluginGENERIC__SearchbyCode(AB_BANKINFO_PLUGIN *bip,
   assert(bde);
 
   pbuf=GWEN_Buffer_new(0, 256, 0, 1);
-  AB_BankInfoPluginGENERIC__GetDataDir(bip, pbuf);
+  if (AB_BankInfoPluginGENERIC__GetDataDir(bip, pbuf)<0) {
+    DBG_INFO(AQBANKING_LOGDOMAIN, "BankInfo data directory not available");
+    GWEN_Buffer_free(pbuf);
+    return 0;
+  }
   GWEN_Buffer_AppendString(pbuf, DIRSEP "blz.idx");
   f=fopen(GWEN_Buffer_GetStart(pbuf), "r");
   if (!f) {
@@ -304,7 +313,11 @@ int AB_BankInfoPluginGENERIC__AddById(AB_BANKINFO_PLUGIN *bip,
   assert(bde);
 
   pbuf=GWEN_Buffer_new(0, 256, 0, 1);
-  AB_BankInfoPluginGENERIC__GetDataDir(bip, pbuf);
+  if (AB_BankInfoPluginGENERIC__GetDataDir(bip, pbuf)<0) {
+    DBG_INFO(AQBANKING_LOGDOMAIN, "BankInfo data directory not available");
+    GWEN_Buffer_free(pbuf);
+    return GWEN_ERROR_NOT_AVAILABLE;
+  }
   GWEN_Buffer_AppendString(pbuf, DIRSEP "blz.idx");
   f=fopen(GWEN_Buffer_GetStart(pbuf), "r");
   if (!f) {
@@ -373,7 +386,11 @@ int AB_BankInfoPluginGENERIC__AddByBic(AB_BANKINFO_PLUGIN *bip,
   assert(bde);
 
   pbuf=GWEN_Buffer_new(0, 256, 0, 1);
-  AB_BankInfoPluginGENERIC__GetDataDir(bip, pbuf);
+  if (AB_BankInfoPluginGENERIC__GetDataDir(bip, pbuf)<0) {
+    DBG_INFO(AQBANKING_LOGDOMAIN, "BankInfo data directory not available");
+    GWEN_Buffer_free(pbuf);
+    return GWEN_ERROR_NOT_AVAILABLE;
+  }
   GWEN_Buffer_AppendString(pbuf, DIRSEP "bic.idx");
   f=fopen(GWEN_Buffer_GetStart(pbuf), "r");
   if (!f) {
@@ -447,7 +464,11 @@ int AB_BankInfoPluginGENERIC__AddByNameAndLoc(AB_BANKINFO_PLUGIN *bip,
     loc="*";
 
   pbuf=GWEN_Buffer_new(0, 256, 0, 1);
-  AB_BankInfoPluginGENERIC__GetDataDir(bip, pbuf);
+  if (AB_BankInfoPluginGENERIC__GetDataDir(bip, pbuf)<0) {
+    DBG_INFO(AQBANKING_LOGDOMAIN, "BankInfo data directory not available");
+    GWEN_Buffer_free(pbuf);
+    return GWEN_ERROR_NOT_AVAILABLE;
+  }
   GWEN_Buffer_AppendString(pbuf, DIRSEP "namloc.idx");
   f=fopen(GWEN_Buffer_GetStart(pbuf), "r");
   if (!f) {
@@ -622,7 +643,11 @@ int AB_BankInfoPluginGENERIC_AddByTemplate(AB_BANKINFO_PLUGIN *bip,
 
   /* get path */
   pbuf=GWEN_Buffer_new(0, 256, 0, 1);
-  AB_BankInfoPluginGENERIC__GetDataDir(bip, pbuf);
+  if (AB_BankInfoPluginGENERIC__GetDataDir(bip, pbuf)<0) {
+    DBG_INFO(AQBANKING_LOGDOMAIN, "BankInfo data directory not available");
+    GWEN_Buffer_free(pbuf);
+    return GWEN_ERROR_NOT_AVAILABLE;
+  }
   GWEN_Buffer_AppendString(pbuf, DIRSEP "banks.data");
 
   /* open file */
@@ -647,6 +672,14 @@ int AB_BankInfoPluginGENERIC_AddByTemplate(AB_BANKINFO_PLUGIN *bip,
 
   /* one buffer for the whole scan, so no data read ahead gets lost */
   fb=GWEN_FastBuffer_new(1024, sio);
+  if (fb==NULL) {
+    DBG_ERROR(AQBANKING_LOGDOMAIN, "Out of memory allocating fast buffer");
+    GWEN_Gui_ProgressEnd(progressId);
+    GWEN_SyncIo_Disconnect(sio);
+    GWEN_SyncIo_free(sio);
+    GWEN_Buffer_free(pbuf);
+    return GWEN_ERROR_MEMORY_FULL;
+  }
 
   for (;;) {
     GWEN_DB_NODE *dbT;
@@ -678,8 +711,8 @@ int AB_BankInfoPluginGENERIC_AddByTemplate(AB_BANKINFO_PLUGIN *bip,
     }
     if (rv<0) {
       DBG_ERROR(AQBANKING_LOGDOMAIN,
-                "Could not read from file \"%s\"",
-                GWEN_Buffer_GetStart(pbuf));
+                "Could not read from file \"%s\" (%d)",
+                GWEN_Buffer_GetStart(pbuf), rv);
       GWEN_Gui_ProgressEnd(progressId);
       GWEN_DB_Group_free(dbT);
       GWEN_FastBuffer_free(fb);
@@ -688,15 +721,20 @@ int AB_BankInfoPluginGENERIC_AddByTemplate(AB_BANKINFO_PLUGIN *bip,
       GWEN_Buffer_free(pbuf);
       return GWEN_ERROR_GENERIC;
     }
+    if (GWEN_DB_GetFirstVar(dbT)==NULL && GWEN_DB_GetFirstGroup(dbT)==NULL) {
+      GWEN_DB_Group_free(dbT);
+      continue;
+    }
 
     bi=AB_BankInfo_fromDb(dbT);
-    assert(bi);
-    if (AB_BankInfoPluginGENERIC__CmpTemplate(bi, tbi, flags)==1) {
-      count++;
-      AB_BankInfo_List2_PushBack(bl, bi);
-    }
-    else {
-      AB_BankInfo_free(bi);
+    if (bi) {
+      if (AB_BankInfoPluginGENERIC__CmpTemplate(bi, tbi, flags)==1) {
+        count++;
+        AB_BankInfo_List2_PushBack(bl, bi);
+      }
+      else {
+        AB_BankInfo_free(bi);
+      }
     }
     GWEN_DB_Group_free(dbT);
     i++;

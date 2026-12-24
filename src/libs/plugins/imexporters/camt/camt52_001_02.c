@@ -56,7 +56,7 @@ static int _import_052_001_02_read_balance(AB_IMEXPORTER *ie,
 
     s=GWEN_XMLNode_GetCharValue(xmlNode, "Amt", NULL);
     if (!(s && *s)) {
-      DBG_ERROR(AQBANKING_LOGDOMAIN, "No data in <BAL/Amt>: [%s]", s);
+      DBG_ERROR(AQBANKING_LOGDOMAIN, "No data in <BAL/Amt>: [%s]", s?s:"");
       AB_Balance_free(balance);
       return GWEN_ERROR_BAD_DATA;
     }
@@ -118,6 +118,9 @@ static int _import_052_001_02_read_balance(AB_IMEXPORTER *ie,
       DBG_ERROR(AQBANKING_LOGDOMAIN, "Unknown balance type [%s] in <BAL>, ignoring", s);
       AB_Balance_free(balance);
     }
+  }
+  else {
+    AB_Balance_free(balance);
   }
 
   return 0;
@@ -293,7 +296,7 @@ static int _import_052_001_02_read_transaction(AB_IMEXPORTER *ie,
 
     s=GWEN_XMLNode_GetCharValue(xmlNode, "Amt", NULL);
     if (!(s && *s)) {
-      DBG_ERROR(AQBANKING_LOGDOMAIN, "No currency in <Ntry/Amt>: [%s]", s);
+      DBG_ERROR(AQBANKING_LOGDOMAIN, "No data in <Ntry/Amt>: [%s]", s?s:"");
       AB_Transaction_free(t);
       return GWEN_ERROR_BAD_DATA;
     }

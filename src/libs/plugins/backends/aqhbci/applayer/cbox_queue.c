@@ -334,13 +334,21 @@ int _sendJob(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, AH_JOB *j)
     return rv;
   }
 
-  /* handle attach points and multi-msg jobs */
-  while(!_jobIsDone(j)) {
-    //AH_OutboxCBox_SendAndReceiveJobWithTanAndVpp(cbox, dlg, j);
-    rv=AH_OutboxCBox_SendAndReceiveJob(cbox, dlg, j);
-    if (rv<0) {
-      DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
-      return rv;
+  /* handle attach points and multi-msg jobs (bounded to prevent infinite 3040 loop DoS) */
+  {
+    int loopCount=0;
+
+    while (!_jobIsDone(j)) {
+      if (++loopCount>100) {
+        DBG_ERROR(AQHBCI_LOGDOMAIN, "Job \"%s\" exceeded maximum attach-point/multi-message iterations", AH_Job_GetName(j));
+        AH_Job_SetStatus(j, AH_JobStatusError);
+        return GWEN_ERROR_GENERIC;
+      }
+      rv=AH_OutboxCBox_SendAndReceiveJob(cbox, dlg, j);
+      if (rv<0) {
+        DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+        return rv;
+      }
     }
   }
 
@@ -355,13 +363,13 @@ int _sendJob(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, AH_JOB *j)
       return rv;
     }
 
-    //rv=AH_OutboxCBox_SendAndReceiveJobWithTanAndVpp(cbox, dlg, jAck);
     rv=AH_OutboxCBox_SendAndReceiveJob(cbox, dlg, jAck);
     if (rv<0) {
       DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
       AH_Job_free(jAck);
       return rv;
     }
+    AH_Job_free(jAck);
   }
 
   return 0;
@@ -421,6 +429,7 @@ int AH_OutboxCBox_SendAndReceiveJobNoTan(AH_OUTBOX_CBOX *cbox, AH_DIALOG *dlg, A
   rv=AH_JobQueue_AddJob(jobQueue, j);
   if (rv) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
+    AH_Job_free(j);
     AH_JobQueue_free(jobQueue);
     return rv;
   }
@@ -492,6 +501,10 @@ AH_JOB *_possiblyCreateAckJob(AH_JOB *j)
     if (ackCode && lenAckCode) {
       DBG_NOTICE(AQHBCI_LOGDOMAIN, "Job \"%s\" received acknowledge code, prepare acknowledge job", jobName);
       jAck=AH_Job_Acknowledge_new(AH_Job_GetProvider(j), AH_Job_GetUser(j), ackCode, lenAckCode);
+      if (jAck==NULL) {
+        DBG_ERROR(AQHBCI_LOGDOMAIN, "Could not create acknowledge job for \"%s\"", jobName);
+        return NULL;
+      }
 
       /* copy signers to new job */
       if (AH_Job_GetFlags(j) & AH_JOB_FLAGS_SIGN) {

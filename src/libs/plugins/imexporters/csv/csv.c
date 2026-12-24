@@ -437,12 +437,16 @@ AB_VALUE *_valueFromDb(GWEN_DB_NODE *dbV, int commaThousands, int commaDecimal)
   AB_VALUE *val;
 
   sv=GWEN_DB_GetCharValue(dbV, "value", 0, 0);
+  if (sv==NULL || *sv=='\0')
+    return NULL;
   sc=GWEN_DB_GetCharValue(dbV, "currency", 0, "EUR");
   if (commaThousands || commaDecimal) {
     const char *pSrc;
     char *pDst;
 
     cbuf=(char *) malloc(strlen(sv)+1);
+    if (cbuf==NULL)
+      return NULL;
     pSrc=sv;
     pDst=cbuf;
 
@@ -796,6 +800,7 @@ int _exportCsv(AB_IMEXPORTER *ie,
               else {
                 DBG_ERROR(AQBANKING_LOGDOMAIN,
                           "No value for \"positiveValues\" in params");
+                GWEN_DB_Group_free(dbTransaction);
                 GWEN_DB_Group_free(dbData);
                 return GWEN_ERROR_GENERIC;
               }
@@ -811,6 +816,11 @@ int _exportCsv(AB_IMEXPORTER *ie,
                                      posNegFieldName,
                                      s);
                 nv=AB_Value_dup(v);
+                if (nv==NULL) {
+                  GWEN_DB_Group_free(dbTransaction);
+                  GWEN_DB_Group_free(dbData);
+                  return GWEN_ERROR_MEMORY_FULL;
+                }
                 AB_Value_Negate(nv);
                 dbV=GWEN_DB_GetGroup(dbTransaction,
                                      GWEN_DB_FLAGS_OVERWRITE_GROUPS,
@@ -819,13 +829,17 @@ int _exportCsv(AB_IMEXPORTER *ie,
                 if (AB_Value_toDb(nv, dbV)) {
                   DBG_ERROR(AQBANKING_LOGDOMAIN,
                             "Could not store value to DB");
+                  AB_Value_free(nv);
+                  GWEN_DB_Group_free(dbTransaction);
                   GWEN_DB_Group_free(dbData);
                   return GWEN_ERROR_GENERIC;
                 }
+                AB_Value_free(nv);
               }
               else {
                 DBG_ERROR(AQBANKING_LOGDOMAIN,
                           "No value for \"negativeValues\" in params");
+                GWEN_DB_Group_free(dbTransaction);
                 GWEN_DB_Group_free(dbData);
                 return GWEN_ERROR_GENERIC;
               }

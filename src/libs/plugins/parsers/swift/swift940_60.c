@@ -60,7 +60,7 @@ int AHB_SWIFT940_Parse_60_62(const AHB_SWIFT_TAG *tg, uint32_t flags, GWEN_DB_NO
 
 
   /* currency (M) */
-  if (!isdigit(*p)) {
+  if (!isdigit((unsigned char)*p)) {
     /* only read currency if this is not part of the value (like in some swiss MT940) */
     if (bleft<3) {
       DBG_ERROR(AQBANKING_LOGDOMAIN, "Missing currency (%s)", p);
@@ -82,7 +82,7 @@ int AHB_SWIFT940_Parse_60_62(const AHB_SWIFT_TAG *tg, uint32_t flags, GWEN_DB_NO
   }
 
   p2=p;
-  while (*p2 && (isdigit(*p2) || *p2==','))
+  while (*p2 && (isdigit((unsigned char)*p2) || *p2==','))
     p2++;
   if (p2==p) {
     DBG_ERROR(AQBANKING_LOGDOMAIN, "Bad value (%s)", p);

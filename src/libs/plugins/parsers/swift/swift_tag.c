@@ -177,11 +177,11 @@ const char *_findStartOfSubTag(const char *sptr)
       t++;
       if (*t==0x0a)
         t++;
-      if (*t && isdigit(*t)) {
+      if (*t && isdigit((unsigned char)*t)) {
         t++;
         if (*t==0x0a)
           t++;
-        if (*t && isdigit(*t)) {
+        if (*t && isdigit((unsigned char)*t)) {
           return sptr;
         }
       }
@@ -213,11 +213,11 @@ int AHB_SWIFT_GetNextSubTag(const char **sptr, AHB_SWIFT_SUBTAG **tptr)
     t++; /* skip '?' */
     if (*t==0x0a)
       t++;
-    if (*t && isdigit(*t)) {
+    if (*t && isdigit((unsigned char)*t)) {
       id=(*(t++)-'0')*10;
       if (*t==0x0a)
         t++;
-      if (*t && isdigit(*t)) {
+      if (*t && isdigit((unsigned char)*t)) {
         id+=*(t++)-'0';
         s=t;
       }

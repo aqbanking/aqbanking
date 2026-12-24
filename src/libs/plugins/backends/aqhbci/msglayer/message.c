@@ -130,10 +130,36 @@ GWEN_BUFFER *AH_Msg_TakeBuffer(AH_MSG *hmsg)
 
 
 
+static void _wipeSecretBytes(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  if (p==NULL)
+    return;
+  while (len--)
+    *p++=0;
+}
+
+
+
+static void _wipeSecretBuffer(GWEN_BUFFER *buf)
+{
+  if (buf) {
+    char *s=GWEN_Buffer_GetStart(buf);
+    uint32_t used=GWEN_Buffer_GetUsedBytes(buf);
+
+    if (s && used)
+      _wipeSecretBytes(s, (size_t)used);
+  }
+}
+
+
+
 /* --------------------------------------------------------------- FUNCTION */
 void AH_Msg_SetBuffer(AH_MSG *hmsg, GWEN_BUFFER *bf)
 {
   assert(hmsg);
+  _wipeSecretBuffer(hmsg->buffer);
   GWEN_Buffer_free(hmsg->buffer);
   hmsg->buffer=bf;
 }
@@ -203,17 +229,22 @@ void AH_Msg_free(AH_MSG *hmsg)
     GWEN_LIST_FINI(AH_MSG, hmsg);
     GWEN_StringList_free(hmsg->signerIdList);
     GWEN_Buffer_free(hmsg->itanHashBuffer);
+    _wipeSecretBuffer(hmsg->buffer);
     GWEN_Buffer_free(hmsg->buffer);
+    _wipeSecretBuffer(hmsg->origbuffer);
     GWEN_Buffer_free(hmsg->origbuffer);
     AH_Dialog_free(hmsg->dialog);
     free(hmsg->crypterId);
     free(hmsg->resultText);
     free(hmsg->resultParam);
-    free(hmsg->usedTan);
+    if (hmsg->usedTan) {
+      _wipeSecretBytes(hmsg->usedTan, strlen(hmsg->usedTan));
+      free(hmsg->usedTan);
+    }
     free(hmsg->expectedSigner);
     free(hmsg->expectedCrypter);
     if (hmsg->usedPin) {
-      memset(hmsg->usedPin, 0, strlen(hmsg->usedPin));
+      _wipeSecretBytes(hmsg->usedPin, strlen(hmsg->usedPin));
       free(hmsg->usedPin);
     }
     GWEN_DB_Group_free(hmsg->decodedMsg);
@@ -455,20 +486,37 @@ static int _createMessageFromNode(GWEN_MSGENGINE *e,
     return rv;
   }
 
-  /* remove trailing "+" */
+  /* remove trailing unescaped "+" */
   len=GWEN_Buffer_GetUsedBytes(dbuf);
   if (len>2) {
+    const char *start;
     char *ptr;
     int pos;
 
+    start=GWEN_Buffer_GetStart(dbuf);
     pos=len-2;
     ptr=GWEN_Buffer_GetStart(dbuf)+pos;
     while (pos>0) {
-      if (*ptr=='+')
+      if (*ptr=='+') {
+        int qcount=0;
+        int k=pos-1;
+
+        while (k>=0 && start[k]=='?') {
+          qcount++;
+          k--;
+        }
+        if ((qcount & 1)!=0) {
+          /* '+' is escaped by an odd number of '?' */
+          ptr[1]='\'';
+          GWEN_Buffer_AppendBytes(msgBuf, start, pos+2);
+          GWEN_Buffer_free(dbuf);
+          return 0;
+        }
         *ptr=0;
+      }
       else {
         ptr[1]='\'';
-        GWEN_Buffer_AppendBytes(msgBuf, GWEN_Buffer_GetStart(dbuf), pos+2);
+        GWEN_Buffer_AppendBytes(msgBuf, start, pos+2);
         GWEN_Buffer_free(dbuf);
         return 0;
       }
@@ -524,8 +572,8 @@ unsigned int AH_Msg_AddNode(AH_MSG *hmsg,
     GWEN_Buffer_Crop(hmsg->buffer, 0, usedBefore);
     GWEN_Buffer_SetPos(hmsg->buffer, usedBefore);
 
-    DBG_ERROR(AQHBCI_LOGDOMAIN, "Buffer:");
-    GWEN_Buffer_Dump(hmsg->buffer, 2);
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Failed to encode HBCI segment (buffer used=%u)",
+              GWEN_Buffer_GetUsedBytes(hmsg->buffer));
     DBG_ERROR(AQHBCI_LOGDOMAIN, "XML:");
     GWEN_XMLNode_Dump(node, 2);
     DBG_ERROR(0, "MsgEngine - mode: %s version:%d",
@@ -1481,7 +1529,10 @@ void AH_Msg_SetHbciVersion(AH_MSG *hmsg, unsigned int i)
 void AH_Msg_SetTan(AH_MSG *hmsg, const char *s)
 {
   assert(hmsg);
-  free(hmsg->usedTan);
+  if (hmsg->usedTan) {
+    _wipeSecretBytes(hmsg->usedTan, strlen(hmsg->usedTan));
+    free(hmsg->usedTan);
+  }
   if (s)
     hmsg->usedTan=strdup(s);
   else
@@ -1917,7 +1968,7 @@ void AH_Msg_SetPin(AH_MSG *msg, const char *s)
 {
   assert(msg);
   if (msg->usedPin) {
-    memset(msg->usedPin, 0, strlen(msg->usedPin));
+    _wipeSecretBytes(msg->usedPin, strlen(msg->usedPin));
     free(msg->usedPin);
   }
   if (s)
