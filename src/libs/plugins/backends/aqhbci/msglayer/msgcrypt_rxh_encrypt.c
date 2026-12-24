@@ -137,6 +137,7 @@ int AH_Msg_EncryptRxh(AH_MSG *hmsg)
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
     GWEN_Buffer_free(mbuf);
     GWEN_Crypt_Key_free(sk);
+    return rv;
   }
   encKeyLen=rv;
   GWEN_Crypt_Key_free(sk);

@@ -64,12 +64,16 @@ int _getTan(AH_TAN_MECHANISM *tanMechanism,
 {
   const AH_TAN_METHOD *tanMethod;
   GWEN_DB_NODE *dbMethodParams;
+  GWEN_BUFFER *rawChallenge=NULL;
   GWEN_BUFFER *bufToken;
   GWEN_DB_NODE *dbTanMethod;
   int rv;
 
   tanMethod=AH_TanMechanism_GetTanMethod(tanMechanism);
-  assert(tanMethod);
+  if (tanMethod==NULL)
+    return GWEN_ERROR_INVALID;
+  if (challengeLen>=(uint32_t)0x7fffffffU)
+    return GWEN_ERROR_BAD_DATA;
 
   dbMethodParams=GWEN_DB_Group_new("methodParams");
 
@@ -80,7 +84,20 @@ int _getTan(AH_TAN_MECHANISM *tanMechanism,
   AH_TanMethod_toDb(tanMethod, dbTanMethod);
 
   bufToken=GWEN_Buffer_new(0, 256, 0, 1);
-  AH_User_MkTanName(u, (const char *) challengePtr, bufToken);
+  if (challengePtr && challengeLen>0) {
+    rawChallenge=GWEN_Buffer_new(0, challengeLen+1, 0, 1);
+    if (rawChallenge==NULL) {
+      GWEN_Buffer_free(bufToken);
+      GWEN_DB_Group_free(dbMethodParams);
+      return GWEN_ERROR_MEMORY_FULL;
+    }
+    GWEN_Buffer_AppendBytes(rawChallenge, (const char *) challengePtr, challengeLen);
+    AH_User_MkTanName(u, GWEN_Buffer_GetStart(rawChallenge), bufToken);
+    GWEN_Buffer_free(rawChallenge);
+  }
+  else {
+    AH_User_MkTanName(u, NULL, bufToken);
+  }
 
   rv=GWEN_Gui_GetPassword(GWEN_GUI_INPUT_FLAGS_TAN | GWEN_GUI_INPUT_FLAGS_SHOW | GWEN_GUI_INPUT_FLAGS_DIRECT,
                           GWEN_Buffer_GetStart(bufToken),

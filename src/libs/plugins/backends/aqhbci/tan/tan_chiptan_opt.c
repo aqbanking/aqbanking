@@ -20,6 +20,7 @@
 #include <gwenhywfar/gui.h>
 
 #include <ctype.h> /* for toupper() */
+#include <string.h> /* for memchr(), strlen(), memcpy() */
 
 
 #include <gwenhywfar/ct.h>       /* for USB_TAN */
@@ -34,9 +35,9 @@ static unsigned int _quersumme(unsigned int i);
 static int _extractDataForLuhnSum(const char *code, GWEN_BUFFER *xbuf);
 static int _calcLuhnSum(const char *code, int len);
 static int _calcXorSum(const char *code, int len);
-static int __translate(const char *code, GWEN_BUFFER *cbuf);
-static int _translate(const char *code, GWEN_BUFFER *cbuf);
-static int __translateWithLen(const char *code, GWEN_BUFFER *cbuf, int sizeLen);
+static int __translate(const char *code, uint32_t codeLen, GWEN_BUFFER *cbuf);
+static int _translate(const char *code, uint32_t codeLen, GWEN_BUFFER *cbuf);
+static int __translateWithLen(const char *code, uint32_t codeLen, GWEN_BUFFER *cbuf, int sizeLen);
 static int _getTan(AH_TAN_MECHANISM *tanMechanism,
                    AB_USER *u,
                    const char *title,
@@ -106,17 +107,33 @@ int _getTanUSB(AH_TAN_MECHANISM *tanMechanism,
 {
   int rv;
   const AH_TAN_METHOD *tanMethod;
+  GWEN_BUFFER *rawChallenge;
   GWEN_BUFFER *cbuf;
 
   tanMethod=AH_TanMechanism_GetTanMethod(tanMechanism);
-  assert(tanMethod);
+  if (tanMethod==NULL)
+    return GWEN_ERROR_INVALID;
+  if (challengePtr==NULL || challengeLen==0) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Empty challenge data");
+    return GWEN_ERROR_BAD_DATA;
+  }
+  if (memchr(challengePtr, 0, (size_t)challengeLen)!=NULL) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Unexpected NUL byte in challenge data");
+    return GWEN_ERROR_BAD_DATA;
+  }
+
+  rawChallenge=GWEN_Buffer_new(0, challengeLen+1, 0, 1);
+  if (rawChallenge==NULL)
+    return GWEN_ERROR_MEMORY_FULL;
+  GWEN_Buffer_AppendBytes(rawChallenge, (const char *) challengePtr, challengeLen);
 
   /* translate challenge string to flicker code */
   cbuf=GWEN_Buffer_new(0, 256, 0, 1);
-  rv=_translate((const char *) challengePtr, cbuf);
+  rv=_translate(GWEN_Buffer_GetStart(rawChallenge), GWEN_Buffer_GetUsedBytes(rawChallenge), cbuf);
   if (rv<0) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
     GWEN_Buffer_free(cbuf);
+    GWEN_Buffer_free(rawChallenge);
     return rv;
   }
   else {
@@ -126,6 +143,7 @@ int _getTanUSB(AH_TAN_MECHANISM *tanMechanism,
     /* USB_TAN specific start */
     static char cardPrefix[] = { 0, 0, 0, 0, 1, 0, 0 };
     unsigned char HHDCommand[120];
+    uint32_t cbufLen;
     int HHD_Generator_Len;
     unsigned char *pHHDDest;
     char *pHHDSrc;
@@ -160,7 +178,9 @@ int _getTanUSB(AH_TAN_MECHANISM *tanMechanism,
     AH_TanMethod_toDb(tanMethod, dbTanMethod);
 
     bufToken=GWEN_Buffer_new(0, 256, 0, 1);
-    AH_User_MkTanName(u, (const char *) challengePtr, bufToken);
+    AH_User_MkTanName(u, GWEN_Buffer_GetStart(rawChallenge), bufToken);
+    GWEN_Buffer_free(rawChallenge);
+    rawChallenge=NULL;
 
     rv=GWEN_Gui_ProgressLog(0, GWEN_LoggerLevel_Warning, text);
 
@@ -170,35 +190,66 @@ int _getTanUSB(AH_TAN_MECHANISM *tanMechanism,
     pm = GWEN_PluginManager_FindPluginManager("ct");
     if (pm == 0) {
       DBG_ERROR(0, "Plugin manager not found");
+      GWEN_Buffer_free(bufToken);
+      GWEN_Buffer_free(cbuf);
+      GWEN_DB_Group_free(dbMethodParams);
       return GWEN_ERROR_NOT_FOUND;
     }
 
     pl = GWEN_PluginManager_GetPlugin(pm, "chiptanusb");
     if (pl == 0) {
       DBG_ERROR(0, "Plugin not found");
+      GWEN_Buffer_free(bufToken);
+      GWEN_Buffer_free(cbuf);
+      GWEN_DB_Group_free(dbMethodParams);
       return GWEN_ERROR_NOT_FOUND;
     }
     DBG_INFO(0, "Plugin found");
 
     ll = GWEN_Plugin_GetLibLoader(pl);
+    if (ll == NULL) {
+      DBG_ERROR(0, "Plugin library loader not available");
+      GWEN_Buffer_free(bufToken);
+      GWEN_Buffer_free(cbuf);
+      GWEN_DB_Group_free(dbMethodParams);
+      return GWEN_ERROR_NOT_FOUND;
+    }
 
     rv = GWEN_LibLoader_Resolve(ll, "GetTanfromUSB_Generator", &p);
     if (rv<0) {
+      GWEN_Buffer_free(bufToken);
+      GWEN_Buffer_free(cbuf);
+      GWEN_DB_Group_free(dbMethodParams);
       return rv;
     }
 
     /* Generate the binary input for the card */
-    pHHDDest = &HHDCommand[8];
-    HHD_Generator_Len = GWEN_Buffer_GetUsedBytes(cbuf) / 2;
-    fullHHD_Len = HHD_Generator_Len + sizeof(cardPrefix) + 1;
+    cbufLen = GWEN_Buffer_GetUsedBytes(cbuf);
+    if ((cbufLen % 2) != 0 || (cbufLen / 2) > (sizeof(HHDCommand) - sizeof(cardPrefix) - 1)) {
+      DBG_ERROR(AQHBCI_LOGDOMAIN, "HHD command exceeds USB buffer capacity (%u hex chars)", cbufLen);
+      GWEN_Buffer_free(bufToken);
+      GWEN_Buffer_free(cbuf);
+      GWEN_DB_Group_free(dbMethodParams);
+      return GWEN_ERROR_BUFFER_OVERFLOW;
+    }
+    pHHDDest = &HHDCommand[sizeof(cardPrefix) + 1];
+    HHD_Generator_Len = (int)(cbufLen / 2);
+    fullHHD_Len = HHD_Generator_Len + (int)sizeof(cardPrefix) + 1;
     pHHDSrc = GWEN_Buffer_GetStart(cbuf);
     memcpy(HHDCommand, cardPrefix, sizeof(cardPrefix));
-    HHDCommand[sizeof(cardPrefix)] = HHD_Generator_Len;
+    HHDCommand[sizeof(cardPrefix)] = (unsigned char)HHD_Generator_Len;
 
     for (i = 0; i < HHD_Generator_Len; i++) {
-      *pHHDDest++ = (unsigned char)_readBytesHex(pHHDSrc, 2);
-      pHHDSrc++;
-      pHHDSrc++;
+      int hexByte = _readBytesHex(pHHDSrc, 2);
+      if (hexByte < 0) {
+        DBG_ERROR(AQHBCI_LOGDOMAIN, "Invalid hex byte in translated HHD command (%d)", hexByte);
+        GWEN_Buffer_free(bufToken);
+        GWEN_Buffer_free(cbuf);
+        GWEN_DB_Group_free(dbMethodParams);
+        return hexByte;
+      }
+      *pHHDDest++ = (unsigned char)hexByte;
+      pHHDSrc += 2;
     }
 
     rv = ((GetTanfromUSB_GeneratorFn)p)(HHDCommand, fullHHD_Len, &ATC,
@@ -234,17 +285,33 @@ int _getTan(AH_TAN_MECHANISM *tanMechanism,
 {
   int rv;
   const AH_TAN_METHOD *tanMethod;
+  GWEN_BUFFER *rawChallenge;
   GWEN_BUFFER *cbuf;
 
   tanMethod=AH_TanMechanism_GetTanMethod(tanMechanism);
-  assert(tanMethod);
+  if (tanMethod==NULL)
+    return GWEN_ERROR_INVALID;
+  if (challengePtr==NULL || challengeLen==0) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Empty challenge data");
+    return GWEN_ERROR_BAD_DATA;
+  }
+  if (memchr(challengePtr, 0, (size_t)challengeLen)!=NULL) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Unexpected NUL byte in challenge data");
+    return GWEN_ERROR_BAD_DATA;
+  }
+
+  rawChallenge=GWEN_Buffer_new(0, challengeLen+1, 0, 1);
+  if (rawChallenge==NULL)
+    return GWEN_ERROR_MEMORY_FULL;
+  GWEN_Buffer_AppendBytes(rawChallenge, (const char *) challengePtr, challengeLen);
 
   /* translate challenge string to flicker code */
   cbuf=GWEN_Buffer_new(0, 256, 0, 1);
-  rv=_translate((const char *) challengePtr, cbuf);
+  rv=_translate(GWEN_Buffer_GetStart(rawChallenge), GWEN_Buffer_GetUsedBytes(rawChallenge), cbuf);
   if (rv<0) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
     GWEN_Buffer_free(cbuf);
+    GWEN_Buffer_free(rawChallenge);
     return rv;
   }
   else {
@@ -269,7 +336,9 @@ int _getTan(AH_TAN_MECHANISM *tanMechanism,
     AH_TanMethod_toDb(tanMethod, dbTanMethod);
 
     bufToken=GWEN_Buffer_new(0, 256, 0, 1);
-    AH_User_MkTanName(u, (const char *) challengePtr, bufToken);
+    AH_User_MkTanName(u, GWEN_Buffer_GetStart(rawChallenge), bufToken);
+    GWEN_Buffer_free(rawChallenge);
+    rawChallenge=NULL;
 
     rv=GWEN_Gui_GetPassword(GWEN_GUI_INPUT_FLAGS_TAN | GWEN_GUI_INPUT_FLAGS_SHOW | GWEN_GUI_INPUT_FLAGS_DIRECT,
                             GWEN_Buffer_GetStart(bufToken),
@@ -301,16 +370,19 @@ int _getTan(AH_TAN_MECHANISM *tanMechanism,
 
 
 
-int _translate(const char *code, GWEN_BUFFER *cbuf)
+int _translate(const char *code, uint32_t codeLen, GWEN_BUFFER *cbuf)
 {
   int rv;
 
+  if (code==NULL || codeLen==0)
+    return GWEN_ERROR_BAD_DATA;
+
   DBG_ERROR(AQHBCI_LOGDOMAIN, "HHD: Raw data is [%s]", code);
 
-  rv=__translate(code, cbuf);
+  rv=__translate(code, codeLen, cbuf);
   if (rv<0) {
     DBG_ERROR(AQHBCI_LOGDOMAIN, "Error translating HHD code (%d)", rv);
-    GWEN_Text_LogString(code, strlen(code), AQHBCI_LOGDOMAIN, GWEN_LoggerLevel_Error);
+    GWEN_Text_LogString(code, codeLen, AQHBCI_LOGDOMAIN, GWEN_LoggerLevel_Error);
     return rv;
   }
   return 0;
@@ -318,18 +390,18 @@ int _translate(const char *code, GWEN_BUFFER *cbuf)
 
 
 
-int __translate(const char *code, GWEN_BUFFER *cbuf)
+int __translate(const char *code, uint32_t codeLen, GWEN_BUFFER *cbuf)
 {
   GWEN_BUFFER *tmpBuf;
   int rv;
 
   tmpBuf=GWEN_Buffer_new(0, 256, 0, 1);
   DBG_INFO(AQHBCI_LOGDOMAIN, "Trying 3 bytes length");
-  rv=__translateWithLen(code, tmpBuf, 3);
+  rv=__translateWithLen(code, codeLen, tmpBuf, 3);
   if (rv<0) {
     GWEN_Buffer_Reset(tmpBuf);
     DBG_INFO(AQHBCI_LOGDOMAIN, "Trying 2 bytes length");
-    rv=__translateWithLen(code, tmpBuf, 2);
+    rv=__translateWithLen(code, codeLen, tmpBuf, 2);
     if (rv<0) {
       DBG_INFO(AQHBCI_LOGDOMAIN, "Invalid challenge data (%d)", rv);
       GWEN_Buffer_free(tmpBuf);
@@ -344,14 +416,14 @@ int __translate(const char *code, GWEN_BUFFER *cbuf)
 
 
 
-int __translateWithLen(const char *code, GWEN_BUFFER *cbuf, int sizeLen)
+int __translateWithLen(const char *code, uint32_t codeLen, GWEN_BUFFER *cbuf, int sizeLen)
 {
   unsigned int totalLength; /*handle total length */
   unsigned int inLenAndFlags;
   unsigned int inLen;
   unsigned int outLenAndFlags;
   unsigned int outLen;
-  unsigned int codeLen;
+  const char *codeEnd;
   /* preset bit masks for HHD 1.4 */
   unsigned int maskLen = 0x3f;
   unsigned int maskAscFlag = 0x40;
@@ -364,8 +436,11 @@ int __translateWithLen(const char *code, GWEN_BUFFER *cbuf, int sizeLen)
   uint32_t cBufEndPos;
   unsigned int checkSum;
 
-  assert(code);
-  codeLen=strlen(code);
+  if (code==NULL || sizeLen<=0 || codeLen<(uint32_t)sizeLen) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Challenge too short for HHD length prefix");
+    return GWEN_ERROR_BAD_DATA;
+  }
+  codeEnd=code+codeLen;
 
   xbuf=GWEN_Buffer_new(0, 256, 0, 1);
 
@@ -377,14 +452,19 @@ int __translateWithLen(const char *code, GWEN_BUFFER *cbuf, int sizeLen)
     return rv;
   }
   totalLength=(unsigned int) rv;
-  if ((totalLength+sizeLen)>codeLen) {
-    DBG_ERROR(AQHBCI_LOGDOMAIN, "Total length exceeds length of given code (%d+%d > %d)", totalLength, sizeLen, codeLen);
+  if (totalLength>(codeLen-(uint32_t)sizeLen)) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Total length exceeds length of given code (%u+%d > %u)", totalLength, sizeLen, codeLen);
     GWEN_Buffer_free(xbuf);
     return GWEN_ERROR_BAD_DATA;
   }
   code+=sizeLen;
 
   /* translate startCode (length is in hex) */
+  if ((size_t)(codeEnd-code)<2) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Truncated HHD start code length");
+    GWEN_Buffer_free(xbuf);
+    return GWEN_ERROR_BAD_DATA;
+  }
   rv=_readBytesHex(code, 2);
   if (rv<0) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
@@ -407,6 +487,11 @@ int __translateWithLen(const char *code, GWEN_BUFFER *cbuf, int sizeLen)
 
     do {
       /* control byte(s) follow (HHD1.4) */
+      if ((size_t)(codeEnd-code)<2) {
+        DBG_ERROR(AQHBCI_LOGDOMAIN, "Truncated HHD control byte");
+        GWEN_Buffer_free(xbuf);
+        return GWEN_ERROR_BAD_DATA;
+      }
       rv=_readBytesHex(code, 2);
       if (rv<0) {
         DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
@@ -429,16 +514,27 @@ int __translateWithLen(const char *code, GWEN_BUFFER *cbuf, int sizeLen)
   }
 
   if (inLen) {
+    if ((size_t)(codeEnd-code)<inLen) {
+      DBG_ERROR(AQHBCI_LOGDOMAIN, "Start code length exceeds remaining challenge data (%u > %u)",
+                inLen, (unsigned int)(codeEnd-code));
+      GWEN_Buffer_free(xbuf);
+      return GWEN_ERROR_BAD_DATA;
+    }
     GWEN_Buffer_AppendBytes(xbuf, code, inLen);
     if (inLen % 2)
       /* fill with "F" if necessary */
       GWEN_Buffer_AppendByte(xbuf, 'F');
+    code+=inLen;
   }
-  code+=inLen;
 
   /* read DE's */
-  while (*code) {
+  while (code<codeEnd && *code) {
     /* input length is in dec usually no AscFlag for DE's is provided */
+    if ((size_t)(codeEnd-code)<2) {
+      DBG_ERROR(AQHBCI_LOGDOMAIN, "Truncated HHD DE length");
+      GWEN_Buffer_free(xbuf);
+      return GWEN_ERROR_BAD_DATA;
+    }
     rv=_readBytesDec(code, 2);
     if (rv<0) {
       DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d)", rv);
@@ -449,9 +545,16 @@ int __translateWithLen(const char *code, GWEN_BUFFER *cbuf, int sizeLen)
     inLen=inLenAndFlags & maskLen;
     code+=2;
 
+    if ((size_t)(codeEnd-code)<inLen) {
+      DBG_ERROR(AQHBCI_LOGDOMAIN, "DE length exceeds remaining challenge data (%u > %u)",
+                inLen, (unsigned int)(codeEnd-code));
+      GWEN_Buffer_free(xbuf);
+      return GWEN_ERROR_BAD_DATA;
+    }
+
     /* so we have to check whether we need to switch to ASC */
     if ((inLenAndFlags & maskAscFlag)==0) {
-      int i;
+      unsigned int i;
 
       for (i=0; i<inLen; i++) {
         if (code[i]<'0' || code[i]>'9') {
@@ -499,6 +602,11 @@ int __translateWithLen(const char *code, GWEN_BUFFER *cbuf, int sizeLen)
 
   /* calculate full length (payload plus checksums) */
   outLen=(GWEN_Buffer_GetUsedBytes(xbuf)+2+1)/2;
+  if (outLen>0xff) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Translated HHD payload too large (%u bytes)", outLen);
+    GWEN_Buffer_free(xbuf);
+    return GWEN_ERROR_BAD_DATA;
+  }
   snprintf(numbuf, sizeof(numbuf)-1, "%02x", outLen);
   numbuf[sizeof(numbuf)-1]=0;
   /* add length to outbuffer */
@@ -564,18 +672,20 @@ int _readBytesDec(const char *p, int len)
   int i;
   const char *pSave;
 
+  if (p==NULL || len<0)
+    return GWEN_ERROR_INVALID;
   pSave=p;
   for (i=0; i<len; i++) {
     uint8_t c;
 
-    c=*p;
+    c=(uint8_t)*p;
     if (c==0) {
       DBG_ERROR(AQHBCI_LOGDOMAIN, "Premature end of string");
       return GWEN_ERROR_PARTIAL;
     }
     if (c<'0' || c>'9') {
       DBG_ERROR(AQHBCI_LOGDOMAIN, "Bad char in data (no decimal digit), pos=%d, byte=%02x", i, c);
-      GWEN_Text_LogString(pSave, len, AQHBCI_LOGDOMAIN, GWEN_LoggerLevel_Error);
+      GWEN_Text_LogString(pSave, (uint32_t)len, AQHBCI_LOGDOMAIN, GWEN_LoggerLevel_Error);
       return GWEN_ERROR_INVALID;
     }
     c-='0';
@@ -594,15 +704,17 @@ int _readBytesHex(const char *p, int len)
   unsigned int r=0;
   int i;
 
+  if (p==NULL || len<0)
+    return GWEN_ERROR_INVALID;
   for (i=0; i<len; i++) {
     uint8_t c;
 
-    c=*p;
+    c=(uint8_t)*p;
     if (c==0) {
       DBG_ERROR(AQHBCI_LOGDOMAIN, "Premature end of string");
       return GWEN_ERROR_PARTIAL;
     }
-    c=toupper(c);
+    c=(uint8_t)toupper((unsigned char)c);
     if ((c>='0' && c<='9') || (c>='A' && c<='F')) {
       c-='0';
       if (c>9)
@@ -644,10 +756,19 @@ int _extractDataForLuhnSum(const char *code, GWEN_BUFFER *xbuf)
   unsigned int numCtrlBytes;
   unsigned int moreCtrlBytes;
   unsigned int numBytes;
+  const char *codeEnd;
   /* preset bit masks for HHD 1.4 */
   unsigned int maskLen = 0x3f;
 
+  if (code==NULL)
+    return GWEN_ERROR_INVALID;
+  codeEnd=code+strlen(code);
+
   /* read LC */
+  if ((size_t)(codeEnd-code)<2) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Truncated HHD LC field");
+    return GWEN_ERROR_INVALID;
+  }
   rv=_readBytesHex(code, 2);
   if (rv<0) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d) at [%s]", rv, code);
@@ -656,13 +777,17 @@ int _extractDataForLuhnSum(const char *code, GWEN_BUFFER *xbuf)
   len=((unsigned int) rv);
   code+=2;
 
-  if ((strlen(code)+2)<len*2) {
-    DBG_ERROR(AQHBCI_LOGDOMAIN, "Too few bytes in buffer (%d<%d) at [%s]",
-              (int)(strlen(code)+2), len*2, code);
+  if (len<2 || ((size_t)(codeEnd-code)+2)<((size_t)len*2)) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Invalid or too few bytes in buffer (%u<%u) at [%s]",
+              (unsigned int)((size_t)(codeEnd-code)+2), len*2, code);
     return GWEN_ERROR_INVALID;
   }
 
   /* read LS */
+  if ((size_t)(codeEnd-code)<2) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Truncated HHD LS field");
+    return GWEN_ERROR_INVALID;
+  }
   rv=_readBytesHex(code, 2);
   if (rv<0) {
     DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d) at [%s]", rv, code);
@@ -676,6 +801,10 @@ int _extractDataForLuhnSum(const char *code, GWEN_BUFFER *xbuf)
   moreCtrlBytes = LSandFlags & 0x80;
 
   while (moreCtrlBytes) {
+    if ((size_t)(codeEnd-code)<((size_t)(numCtrlBytes+1)*2) || numCtrlBytes>=len) {
+      DBG_ERROR(AQHBCI_LOGDOMAIN, "Truncated HHD control bytes during Luhn extraction");
+      return GWEN_ERROR_INVALID;
+    }
     rv=_readBytesHex(code+numCtrlBytes*2, 2);
     if (rv<0) {
       DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d) at [%s]", rv, code);
@@ -689,6 +818,10 @@ int _extractDataForLuhnSum(const char *code, GWEN_BUFFER *xbuf)
     maskLen = 0x0f;
   }
   numBytes = (LSandFlags & maskLen) + numCtrlBytes;
+  if (((size_t)numBytes*2)>(size_t)(codeEnd-code) || (numBytes+2)>len) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Start code + control bytes exceed HHD length (%u)", numBytes);
+    return GWEN_ERROR_INVALID;
+  }
   GWEN_Buffer_AppendBytes(xbuf, code, numBytes*2);
   code += numBytes*2;
   i += numBytes + 2;         /* add length of LC and LS */
@@ -697,6 +830,10 @@ int _extractDataForLuhnSum(const char *code, GWEN_BUFFER *xbuf)
   while (i<len-1) {
     unsigned int v;
 
+    if ((size_t)(codeEnd-code)<2) {
+      DBG_ERROR(AQHBCI_LOGDOMAIN, "Truncated HHD DE header during Luhn extraction");
+      return GWEN_ERROR_INVALID;
+    }
     rv=_readBytesHex(code, 2);
     if (rv<0) {
       DBG_INFO(AQHBCI_LOGDOMAIN, "here (%d) at [%s]", rv, code);
@@ -705,8 +842,8 @@ int _extractDataForLuhnSum(const char *code, GWEN_BUFFER *xbuf)
     /*    v=((unsigned int) rv) & 0xf; */
     v=((unsigned int) rv) & maskLen;
     code+=2;
-    if (i+v+1 > len) {
-      DBG_INFO(AQHBCI_LOGDOMAIN, "try to read past the end of code (%d) at [%s]", v, code);
+    if (((size_t)v*2)>(size_t)(codeEnd-code) || (v+1)>(len-i)) {
+      DBG_INFO(AQHBCI_LOGDOMAIN, "try to read past the end of code (%u) at [%s]", v, code);
       return GWEN_ERROR_INVALID;
     }
     GWEN_Buffer_AppendBytes(xbuf, code, v*2);
@@ -726,7 +863,7 @@ int _calcLuhnSum(const char *code, int len)
   int next;
   int dif;
 
-  if (len % 2) {
+  if (code==NULL || len<0 || (len % 2)) {
     DBG_ERROR(AQHBCI_LOGDOMAIN, "Invalid number of bytes in payload (%d)", len);
     return GWEN_ERROR_INVALID;
   }
@@ -757,6 +894,9 @@ int _calcXorSum(const char *code, int len)
 {
   int i;
   int sum=0;
+
+  if (code==NULL || len<0)
+    return GWEN_ERROR_INVALID;
 
   for (i=0; i<len; i++) {
     int rv;

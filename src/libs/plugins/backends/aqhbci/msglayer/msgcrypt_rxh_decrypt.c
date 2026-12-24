@@ -78,6 +78,10 @@ int AH_Msg_DecryptRxh(AH_MSG *hmsg, GWEN_DB_NODE *gr)
   u=AH_Dialog_GetDialogOwner(hmsg->dialog);
 
   rxh_parameter=AH_MsgRxh_GetParameters(AH_User_GetCryptMode(u), AH_User_GetRdhType(u));
+  if (rxh_parameter==NULL) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "No matching RxH parameters");
+    return GWEN_ERROR_GENERIC;
+  }
 
   /* get encrypted session key */
   nhead=GWEN_DB_GetGroup(gr, GWEN_DB_FLAGS_DEFAULT | GWEN_PATH_FLAGS_NAMEMUSTEXIST, "CryptHead");
@@ -237,15 +241,33 @@ GWEN_CRYPT_KEY *_decryptMessageKey(int rxhProtocol,
   uint32_t lenDecryptedMsgKey;
   GWEN_CRYPT_KEY *sk=NULL;
 
-  if (sizeDecryptUserKey<lenRawEncryptedMsgKey) {
-    DBG_WARN(AQHBCI_LOGDOMAIN, "Keyinfo keysize is smaller than size of transmitted key, adjusting");
-    sizeDecryptUserKey=lenRawEncryptedMsgKey;
+  if (sizeDecryptUserKey<0) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Invalid user decrypt key size (%d)", sizeDecryptUserKey);
+    return NULL;
   }
-  assert(sizeDecryptUserKey<=AH_MSGRXH_MAXKEYBUF);
+  if (lenRawEncryptedMsgKey>0 && ptrRawEncryptedMsgKey==NULL) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Missing encrypted message key buffer");
+    return NULL;
+  }
+  if ((uint32_t)sizeDecryptUserKey<lenRawEncryptedMsgKey) {
+    DBG_WARN(AQHBCI_LOGDOMAIN, "Keyinfo keysize is smaller than size of transmitted key, adjusting");
+    if (lenRawEncryptedMsgKey>AH_MSGRXH_MAXKEYBUF) {
+      DBG_ERROR(AQHBCI_LOGDOMAIN, "Transmitted encrypted message key exceeds buffer (%u > %u)",
+                lenRawEncryptedMsgKey, (unsigned int)AH_MSGRXH_MAXKEYBUF);
+      return NULL;
+    }
+    sizeDecryptUserKey=(int)lenRawEncryptedMsgKey;
+  }
+  if (sizeDecryptUserKey>AH_MSGRXH_MAXKEYBUF) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "User decrypt key size exceeds buffer (%d > %u)",
+              sizeDecryptUserKey, (unsigned int)AH_MSGRXH_MAXKEYBUF);
+    return NULL;
+  }
 
   /* fill encoded key with 0 to the total length of our private key */
   memset(bufEncryptedKey, 0, sizeof(bufEncryptedKey));
-  memmove(bufEncryptedKey+(sizeDecryptUserKey-lenRawEncryptedMsgKey), ptrRawEncryptedMsgKey, lenRawEncryptedMsgKey);
+  if (lenRawEncryptedMsgKey>0)
+    memmove(bufEncryptedKey+((uint32_t)sizeDecryptUserKey-lenRawEncryptedMsgKey), ptrRawEncryptedMsgKey, lenRawEncryptedMsgKey);
 
   memset(bufDecryptedMsgKey, 0, sizeof(bufDecryptedMsgKey));
   ptrDecryptedMsgKey=bufDecryptedMsgKey+AH_MSG_DECRYPTRXH_MAXOFFSET;

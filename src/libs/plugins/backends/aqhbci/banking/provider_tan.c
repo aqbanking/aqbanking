@@ -84,7 +84,9 @@ int AH_Provider_InputTanWithChallenge(AB_PROVIDER *pro,
   tanMechanism=AH_TanMechanism_Factory(tanMethodDescription, userSelectedTanMechanism);
   if (tanMechanism==NULL) {
     DBG_ERROR(AQHBCI_LOGDOMAIN, "Could not determine TAN mechanism to use");
-    return rv;
+    GWEN_Buffer_free(bufChallenge);
+    GWEN_Buffer_free(bufGuiText);
+    return GWEN_ERROR_NOT_SUPPORTED;
   }
 
   rv=AH_TanMechanism_GetTan(tanMechanism,
@@ -163,7 +165,7 @@ int _extractChallengeAndText(const char *sChallengeHhd,
         GWEN_Buffer_AppendString(bufGuiText, "\n");
 
       s=GWEN_Text_StrCaseStr(sChallenge, "CHLGTEXT");
-      if (s) {
+      if (s && strlen(s)>=12) {
         /* skip "CHLGTEXT" and 4 digits */
         s+=12;
         /* add rest of the message (replace HTML tags, if any) */
@@ -215,11 +217,11 @@ void _keepHhdBytes(GWEN_BUFFER *cbuf)
   const char *pEnd=NULL;
 
   pStart=GWEN_Text_StrCaseStr(GWEN_Buffer_GetStart(cbuf), "CHLGUC");
-  if (pStart) {
+  if (pStart && strlen(pStart)>=10) {
     pStart+=10; /* skip "CHLGUC" and following 4 digits */
     pEnd=GWEN_Text_StrCaseStr(pStart, "CHLGTEXT");
-    if (pStart && pEnd) {
-      GWEN_Buffer_Crop(cbuf, pStart-GWEN_Buffer_GetStart(cbuf), pEnd-pStart);
+    if (pEnd && pEnd>=pStart) {
+      GWEN_Buffer_Crop(cbuf, (uint32_t)(pStart-GWEN_Buffer_GetStart(cbuf)), (uint32_t)(pEnd-pStart));
       GWEN_Buffer_SetPos(cbuf, 0);
       GWEN_Buffer_InsertByte(cbuf, '0');
       GWEN_Buffer_SetPos(cbuf, GWEN_Buffer_GetUsedBytes(cbuf));
@@ -270,7 +272,9 @@ int _addTextWithoutTags(const char *s, GWEN_BUFFER *obuf)
       s2++;
       while (*s2 && *s2!='>')
         s2++;
-      l=s2-s-2;
+      if (*s2=='\0')
+        break;
+      l=(int)(s2-s-1);
       if (l>0) {
         const char *s3;
 

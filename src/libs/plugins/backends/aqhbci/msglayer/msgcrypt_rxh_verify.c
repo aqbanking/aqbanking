@@ -212,15 +212,43 @@ int _genHashForSigHeadAndSignedData(AH_MSG *hmsg,
   GWEN_MDIGEST *md;
   const uint8_t *signedDataPtr;
   const uint8_t *sigHeadPtr;
+  uint32_t bufUsed;
+  int sigHeadPosInt;
+  int sigHeadLenInt;
+  uint32_t sigHeadPos;
   uint32_t sigHeadLen;
   int rv;
   int hashLen;
 
+  if (hmsg==NULL || hmsg->buffer==NULL) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Missing message buffer for signature verification");
+    return GWEN_ERROR_BAD_DATA;
+  }
+
+  bufUsed=GWEN_Buffer_GetUsedBytes(hmsg->buffer);
+  sigHeadPosInt=GWEN_DB_GetIntValue(sighead, "segment/pos", 0, -1);
+  sigHeadLenInt=GWEN_DB_GetIntValue(sighead, "segment/length", 0, -1);
+  if (sigHeadPosInt<0 || sigHeadLenInt<0) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Invalid signature head bounds (pos=%d, len=%d)", sigHeadPosInt, sigHeadLenInt);
+    return GWEN_ERROR_BAD_DATA;
+  }
+  sigHeadPos=(uint32_t)sigHeadPosInt;
+  sigHeadLen=(uint32_t)sigHeadLenInt;
+  if (sigHeadPos>bufUsed || sigHeadLen>(bufUsed-sigHeadPos)) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Signature head out of buffer bounds (pos=%u, len=%u, buf=%u)",
+              sigHeadPos, sigHeadLen, bufUsed);
+    return GWEN_ERROR_BAD_DATA;
+  }
+  if (signedDataPos>bufUsed || signedDataLength>(bufUsed-signedDataPos)) {
+    DBG_ERROR(AQHBCI_LOGDOMAIN, "Signed data out of buffer bounds (pos=%u, len=%u, buf=%u)",
+              signedDataPos, signedDataLength, bufUsed);
+    return GWEN_ERROR_BAD_DATA;
+  }
+
   /* hash sighead + data */
   sigHeadPtr=(const uint8_t *)GWEN_Buffer_GetStart(hmsg->buffer);
   signedDataPtr=sigHeadPtr+signedDataPos;
-  sigHeadPtr+=GWEN_DB_GetIntValue(sighead, "segment/pos", 0, 0);
-  sigHeadLen=GWEN_DB_GetIntValue(sighead, "segment/length", 0, 0);
+  sigHeadPtr+=sigHeadPos;
 
   md=_getDigestorForAlgo(hashAlg);
   if (md==NULL) {
@@ -292,7 +320,6 @@ int _digestSigHeadAndData(GWEN_MDIGEST *md,
     rv=GWEN_MDigest_End(md);
   if (rv<0) {
     DBG_ERROR(AQHBCI_LOGDOMAIN, "Hash error (%d)", rv);
-    GWEN_MDigest_free(md);
     return rv;
   }
   memmove(destHashBuffer32Bytes, GWEN_MDigest_GetDigestPtr(md), GWEN_MDigest_GetDigestSize(md));
