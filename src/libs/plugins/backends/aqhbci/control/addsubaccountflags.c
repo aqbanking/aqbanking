@@ -19,6 +19,7 @@
 
 #include "aqhbci/banking/user.h"
 #include "aqhbci/banking/account.h"
+#include "aqhbci/banking/provider_accspec.h"
 
 
 
@@ -149,6 +150,30 @@ int AH_Control_AddsubAccountFlags(AB_PROVIDER *pro,
     fprintf(stderr, "ERROR: Could not unlock account (%d)\n", rv);
     AB_Account_free(a);
     return 4;
+  }
+
+  /* refresh persisted accountspec so updated flags (e.g. preferCamtDownload) take effect offline */
+  {
+    uint32_t uid;
+
+    uid=AB_Account_GetUserId(a);
+    if (uid!=0) {
+      AB_USER *u=NULL;
+      int urv;
+
+      urv=AB_Provider_GetUser(pro, uid, 1, 1, &u);
+      if (urv>=0 && u!=NULL) {
+        int srv;
+
+        srv=AH_Provider_CreateAndWriteAccountSpecWithUserAndAccount(pro, u, a);
+        if (srv<0) {
+          fprintf(stderr, "WARNING: Could not update account spec (%d)\n", srv);
+        }
+      }
+      if (u!=NULL) {
+        AB_User_free(u);
+      }
+    }
   }
   AB_Account_free(a);
 
