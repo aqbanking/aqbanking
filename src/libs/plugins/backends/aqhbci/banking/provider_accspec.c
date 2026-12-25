@@ -18,6 +18,8 @@
 
 #include "aqhbci/banking/provider_l.h"
 #include "aqhbci/banking/provider_job.h"
+#include "aqhbci/ajobs/jobgettransactions_l.h"
+#include "aqhbci/ajobs/jobgettrans_camt_l.h"
 #include "aqhbci/joblayer/job_l.h"
 #include "aqhbci/tan/tanmethod.h"
 #include "aqhbci/msglayer/hbci_l.h"
@@ -298,18 +300,52 @@ int _addAccountLimitsForJobType(AB_PROVIDER *pro, AB_USER *u, AB_ACCOUNT *acc, A
   if (rv<0) {
     if (rv==GWEN_ERROR_NOT_AVAILABLE) {
       if (jobType==AB_Transaction_CommandGetTransactions) {
-	if (AH_Account_GetFlags(acc) & AH_BANK_FLAGS_PREFER_CAMT_DOWNLOAD) {
-	  DBG_WARN(AQHBCI_LOGDOMAIN, "Job getTransaction not available, please try clearing account flag \"PreferCamtDownload\"");
-	  GWEN_Gui_ProgressLog(0,
-			       GWEN_LoggerLevel_Warning,
-			       I18N("Job GetTransaction not available, please try clearing account flag \"PreferCamtDownload\""));
-	}
-	else {
-	  DBG_WARN(AQHBCI_LOGDOMAIN, "Job getTransaction not available, please try setting account flag \"PreferCamtDownload\"");
-	  GWEN_Gui_ProgressLog(0,
-			       GWEN_LoggerLevel_Warning,
-			       I18N("Job GetTransaction not available, please try setting account flag \"PreferCamtDownload\""));
-	}
+        AH_JOB *altJob;
+
+        if (AH_Account_GetFlags(acc) & AH_BANK_FLAGS_PREFER_CAMT_DOWNLOAD) {
+          altJob=AH_Job_GetTransactions_new(pro, u, acc);
+          if (altJob!=NULL) {
+            AH_Job_free(altJob);
+            DBG_WARN(AQHBCI_LOGDOMAIN,
+                     "CAMT transaction download not available for this account, but SWIFT is supported; "
+                     "clear account flag \"preferCamtDownload\" to use SWIFT");
+            GWEN_Gui_ProgressLog(0,
+                                 GWEN_LoggerLevel_Warning,
+                                 I18N("Job GetTransaction (CAMT) is not available for this account, "
+                                      "but SWIFT is supported by your bank. "
+                                      "Please clear account flag \"preferCamtDownload\" to use SWIFT "
+                                      "(note: switching formats on an existing account may cause duplicate entries)."));
+          }
+          else {
+            DBG_WARN(AQHBCI_LOGDOMAIN,
+                     "Job GetTransaction not available for this account (neither CAMT nor SWIFT supported)");
+            GWEN_Gui_ProgressLog(0,
+                                 GWEN_LoggerLevel_Warning,
+                                 I18N("Job GetTransaction is not available for this account (neither CAMT nor SWIFT supported)."));
+          }
+        }
+        else {
+          altJob=AH_Job_GetTransactionsCAMT_new(pro, u, acc);
+          if (altJob!=NULL) {
+            AH_Job_free(altJob);
+            DBG_WARN(AQHBCI_LOGDOMAIN,
+                     "SWIFT transaction download not available for this account, but CAMT is supported; "
+                     "enable account flag \"preferCamtDownload\" to use CAMT");
+            GWEN_Gui_ProgressLog(0,
+                                 GWEN_LoggerLevel_Warning,
+                                 I18N("Job GetTransaction (SWIFT) is not available for this account, "
+                                      "but CAMT is supported by your bank. "
+                                      "Please enable account flag \"preferCamtDownload\" to use CAMT "
+                                      "(note: switching formats on an existing account may cause duplicate entries)."));
+          }
+          else {
+            DBG_WARN(AQHBCI_LOGDOMAIN,
+                     "Job GetTransaction not available for this account (neither SWIFT nor CAMT supported)");
+            GWEN_Gui_ProgressLog(0,
+                                 GWEN_LoggerLevel_Warning,
+                                 I18N("Job GetTransaction is not available for this account (neither SWIFT nor CAMT supported)."));
+          }
+        }
       }
       else {
 	DBG_NOTICE(AQHBCI_LOGDOMAIN, "Job \"%s\" is not available", AB_Transaction_Command_toString(jobType));
