@@ -163,7 +163,7 @@ int AHB_SWIFT535_Parse_35B(const AHB_SWIFT_TAG *tg,
   // get ISIN
   if (strncasecmp(p, "ISIN ", 5)==0) {
     p+=5;
-    s=(char *)GWEN_Memory_malloc(1024);
+    s=(char *)GWEN_Memory_malloc(strlen(p)+1);
     if (sscanf(p, " %s ", s)!=1) {
       DBG_WARN(AQBANKING_LOGDOMAIN, "Tag 35B: Cannot read ISIN");
       GWEN_Memory_dealloc(s);
@@ -182,7 +182,7 @@ int AHB_SWIFT535_Parse_35B(const AHB_SWIFT_TAG *tg,
 
   if (strncasecmp(p, "/DE/", 4)==0) {
     p+=4;
-    s=(char *)GWEN_Memory_malloc(1024);
+    s=(char *)GWEN_Memory_malloc(strlen(p)+1);
     if (sscanf(p, "%s", s)!=1) {
       DBG_WARN(AQBANKING_LOGDOMAIN, "Tag 35B: Cannot read WKN");
       GWEN_Memory_dealloc(s);
@@ -200,7 +200,7 @@ int AHB_SWIFT535_Parse_35B(const AHB_SWIFT_TAG *tg,
   while (*p && *p<=32)
     p++;
 
-  s=(char *)GWEN_Memory_malloc(1024);
+  s=(char *)GWEN_Memory_malloc(strlen(p)+1);
   ss=s;
   while (*p) {
     if (*p>=32)
