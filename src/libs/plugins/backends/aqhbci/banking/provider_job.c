@@ -62,14 +62,15 @@ int AH_Provider_CreateHbciJob(AB_PROVIDER *pro, AB_USER *mu, AB_ACCOUNT *ma, int
       DBG_INFO(AQHBCI_LOGDOMAIN, "Customer prefers CAMT download");
       mj=AH_Job_GetTransactionsCAMT_new(pro, mu, ma);
       if (mj==NULL) {
-        DBG_WARN(AQHBCI_LOGDOMAIN, "CAMT download job not supported with this account, falling back to SWIFT");
+        DBG_INFO(AQHBCI_LOGDOMAIN, "CAMT download job not supported with this account, try clearing CAMT account flag..");
+        return GWEN_ERROR_NOT_AVAILABLE;
       }
     }
-    if (mj==NULL) {
+    else {
       mj=AH_Job_GetTransactions_new(pro, mu, ma);
       if (mj==NULL) {
-        DBG_INFO(AQHBCI_LOGDOMAIN, "Job not supported with this account");
-        return GWEN_ERROR_NOT_AVAILABLE;
+	DBG_INFO(AQHBCI_LOGDOMAIN, "Job not supported with this account, try setting CAMT account flag.");
+	return GWEN_ERROR_NOT_AVAILABLE;
       }
     }
     break;
