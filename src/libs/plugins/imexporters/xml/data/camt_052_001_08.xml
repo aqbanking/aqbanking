@@ -149,21 +149,21 @@
                     <DbSetCharValue name="bankReference" path="AcctSvcrRef"/>
                   </XmlIfHasCharData>
 
-                  <!-- transaction key -->
-                  <XmlIfPathExists path="BkTxCd/Domn">
-                    <XmlEnter path="BkTxCd/Domn">
-                        <DbCreateAndEnterTempGroup name="code" >
-                          <DbSetTempCharValue name="code"    path="Cd" />
-                          <DbSetTempCharValue name="family" path="Fmly/Cd" />
-                          <DbSetTempCharValue name="subfamily" path="Fmly/SubFmlyCd" />
-                          <DbSetCharValue     name="transactionKey" value="$(code)-$(family)-$(subfamily)" />
-                        </DbCreateAndEnterTempGroup>
-                    </XmlEnter> <!-- BkTxCd/Domn -->
-                  </XmlIfPathExists>
-
 
                   <XmlIfPathExists path="NtryDtls/TxDtls">
                     <XmlEnter path="NtryDtls/TxDtls">
+
+                      <!-- transaction key -->
+                      <XmlIfPathExists path="BkTxCd/Domn">
+                        <XmlEnter path="BkTxCd/Domn">
+                            <DbCreateAndEnterTempGroup name="code" >
+                              <DbSetTempCharValue name="code"    path="Cd" />
+                              <DbSetTempCharValue name="family" path="Fmly/Cd" />
+                              <DbSetTempCharValue name="subfamily" path="Fmly/SubFmlyCd" />
+                              <DbSetCharValue     name="transactionKey" value="$(code)-$(family)-$(subfamily)" />
+                            </DbCreateAndEnterTempGroup>
+                        </XmlEnter> <!-- BkTxCd/Domn -->
+                      </XmlIfPathExists>
 
                       <!-- endToEndReference -->
                       <XmlIfHasCharData path="Refs/EndToEndId">
